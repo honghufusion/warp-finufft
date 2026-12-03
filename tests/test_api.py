@@ -60,9 +60,13 @@ def test_nufft_argument_validation():
                   np.zeros(2))
 
 
-def test_nufft2_reports_missing_backend_or_phase():
-    # Phase 0: either the native module is missing (source checkout) or the
-    # entry point is not implemented yet.  Both are acceptable; the test fails
-    # if the call silently succeeds with a wrong result.
-    with pytest.raises((ImportError, NotImplementedError)):
+def test_nufft2_rejects_non_warp_input():
+    with pytest.raises(TypeError):
         wf.nufft2(np.zeros((4,), dtype=complex), np.zeros((3,)))
+
+
+def test_nufft1_and_nufft3_are_phase_2():
+    with pytest.raises(NotImplementedError):
+        wf.nufft1((4,), np.zeros((3,), dtype=complex), np.zeros(3))
+    with pytest.raises(NotImplementedError):
+        wf.nufft3(np.zeros((3,), dtype=complex), np.zeros(3), np.zeros(3))
