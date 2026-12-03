@@ -50,6 +50,7 @@ sdist.include = [
 
 [tool.scikit-build.cmake.define]
 WARP_FINUFFT_USE_CUDA = "ON"
+WARP_FINUFFT_USE_CPU = "OFF"
 WARP_FINUFFT_BUILD_TESTS = "OFF"
 
 [tool.pytest.ini_options]

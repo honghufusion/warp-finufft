@@ -31,6 +31,7 @@ def backend_info() -> dict[str, Any]:
             "name": "warp_finufft",
             "native": False,
             "cuda": False,
+            "cpu": False,
             "error": str(_native_import_error),
         }
     return dict(_native.backend_info())

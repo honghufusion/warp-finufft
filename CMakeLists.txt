@@ -9,13 +9,14 @@ message(STATUS "warp_finufft: source ${CMAKE_CURRENT_SOURCE_DIR}")
 # Options
 # ---------------------------------------------------------------------------
 option(WARP_FINUFFT_USE_CUDA "Build the CUDA/cuFINUFFT backend" ON)
+option(WARP_FINUFFT_USE_CPU "Build the FINUFFT CPU backend" OFF)
 option(WARP_FINUFFT_BUILD_TESTS "Build native test executables" OFF)
 option(WARP_FINUFFT_USE_OPENMP "Enable OpenMP for FINUFFT CPU code" ON)
 
-# The first release targets CUDA only.  The CPU FINUFFT library is kept off by
-# default so a GPU wheel does not carry an unused FFTW dependency.  A direct
-# Warp/NumPy fallback is planned for the CPU path; see docs/TASKS.md.
-set(FINUFFT_USE_CPU OFF CACHE BOOL "" FORCE)
+# The default wheel is CUDA-only so it does not pull in FFTW.  CPU FINUFFT is
+# an optional backend; when it is off, the Python layer falls back to the
+# direct-DFT oracle.  See docs/TASKS.md.
+set(FINUFFT_USE_CPU ${WARP_FINUFFT_USE_CPU} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_CUDA ${WARP_FINUFFT_USE_CUDA} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_OPENMP ${WARP_FINUFFT_USE_OPENMP} CACHE BOOL "" FORCE)
 set(FINUFFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -68,6 +69,9 @@ set(_warp_finufft_sources csrc/bindings.cpp)
 if(WARP_FINUFFT_USE_CUDA)
     list(APPEND _warp_finufft_sources csrc/cufinufft_wrapper.cc)
 endif()
+if(WARP_FINUFFT_USE_CPU)
+    list(APPEND _warp_finufft_sources csrc/finufft_wrapper.cc)
+endif()
 
 nanobind_add_module(_warp_finufft ${_warp_finufft_sources})
 
@@ -84,6 +88,11 @@ target_compile_definitions(_warp_finufft PRIVATE
 if(WARP_FINUFFT_USE_CUDA)
     target_compile_definitions(_warp_finufft PRIVATE WARP_FINUFFT_HAVE_CUDA=1)
     target_link_libraries(_warp_finufft PRIVATE cufinufft)
+endif()
+
+if(WARP_FINUFFT_USE_CPU)
+    target_compile_definitions(_warp_finufft PRIVATE WARP_FINUFFT_HAVE_CPU=1)
+    target_link_libraries(_warp_finufft PRIVATE finufft)
 endif()
 
 install(TARGETS _warp_finufft LIBRARY DESTINATION .)

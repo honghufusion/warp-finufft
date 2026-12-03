@@ -45,6 +45,9 @@ def test_backend_info_shape():
     assert info["name"] == "warp_finufft"
     assert "native" in info
     assert "cuda" in info
+    assert "cpu" in info
+    assert isinstance(info["cuda"], bool)
+    assert isinstance(info["cpu"], bool)
 
 
 def test_nufft_argument_validation():

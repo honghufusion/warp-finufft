@@ -15,6 +15,10 @@
 #include "cufinufft_wrapper.h"
 #endif
 
+#ifdef WARP_FINUFFT_HAVE_CPU
+#include "finufft_wrapper.h"
+#endif
+
 namespace nb = nanobind;
 
 NB_MODULE(_warp_finufft, m) {
@@ -33,6 +37,16 @@ NB_MODULE(_warp_finufft, m) {
     nb::dict info;
     info["name"] = "warp_finufft";
     info["native"] = true;
+#ifdef WARP_FINUFFT_HAVE_CPU
+    info["cpu"] = true;
+    info["finufft_version"] = std::string(WARP_FINUFFT_FINUFFT_VERSION);
+    finufft_opts cpu_opts;
+    warp_finufft::cpu::default_opts<double>(&cpu_opts);
+    info["cpu_default_upsampfac"] = cpu_opts.upsampfac;
+#else
+    info["cpu"] = false;
+    info["finufft_version"] = "";
+#endif
 #ifdef WARP_FINUFFT_HAVE_CUDA
     int device_count = 0;
     const cudaError_t status = cudaGetDeviceCount(&device_count);
