@@ -136,6 +136,11 @@ Bounce-integral query points change every iteration, but `n_modes`, `eps`, and
 - benchmark `setpts` separately, since it may sort/allocate internally;
 - never put `makeplan` on the per-call hot path.
 
+The Python cache is protected by a re-entrant lock.  Plans are keyed by device
+and stream as well as shape/dtype/options, so `cuda:0` and `cuda:1` never share
+a plan.  A plan is not safe for simultaneous execution from two threads; the
+cache itself is thread-safe.
+
 ### 3.4 Stream and CUDA graph
 
 Warp side:
@@ -151,10 +156,13 @@ Notes:
   `gpu_stream` no longer matches. Rebuild the plan or include the stream in the
   cache key.
 - `makeplan` may allocate and call Thrust; do not put it inside CUDA graph
-  capture.
-- Whether `setpts` / `execute` are capturable must be measured in phase 3.
-- If they are not capturable, the NUFFT path must leave the capture region or
-  provide a non-graph fallback.
+  capture.  The Python layer detects `stream.is_capturing` and raises if the
+  required plan is not cached.
+- `setpts` / `execute` **are** capturable in the tested CUDA 12.9 setup, once
+  the plan has been warmed outside capture.  The test captures a type-2 call,
+  replays the graph, and compares against the oracle.
+- If a future cuFINUFFT build is not capture-safe, the documented fallback is
+  a normal non-captured call; the plan cache and stream key remain unchanged.
 
 ### 3.5 Error handling
 
@@ -321,17 +329,29 @@ When wiring `warp_finufft` into warpdesc:
 
 ---
 
+## 7.1 Performance
+
+`benchmarks/bench_nufft.py` sweeps `K`, `Q`, `ntrans`, and `eps` for type-2.
+On the test GPU the cuFINUFFT path is about 0.10–0.16 ms for the sampled
+bounce-scale cases; NumPy direct DFT is about 3.3–519 ms on the same machine.
+`ntrans=4` with shared points is about 1.5x a single transform, not 4x, which
+shows the batch path is doing useful work.  See `benchmarks/README.md` for the
+full table and the recommendation.
+
 ## 8. Open questions
 
 - Can cuFINUFFT 2.6.0 switch `gpu_stream` after plan creation? Current answer:
   no; the cache key must include the stream.
-- Is `setpts` CUDA-graph capture-safe? Measure in phase 3.
+- Is `setpts` CUDA-graph capture-safe? Resolved in phase 3: yes after a
+  warmup call; the plan must be created outside capture.
 - Should 3D double precision automatically fall back to `gpu_method=1` due to
   shared-memory limits? jax-finufft does this in `update_opts`.
 - How should jax-finufft's `vmap`/batch rules be expressed with Warp arrays?
   Resolved in phase 2: broadcast leading shapes, use pointer-stride metadata,
   and place singleton point axes in `ntrans` when the blocks are contiguous.
 - What is the measured direct-DFT vs. FINUFFT CPU crossover for the warpdesc
-  bounce sizes? Use it to set the runtime dispatch threshold.
+  bounce sizes? `benchmarks/bench_nufft.py` provides the reproducible sweep;
+  the current heuristic is direct-sum below roughly `KQ=1e6` and cuFINUFFT
+  above roughly `KQ=1e7`, with the real crossover measured per application.
 - If CPU FINUFFT is enabled, should it use FFTW3 or DUCC0? FFTW3 is the default
   and is GPLv2+; DUCC0 avoids that license but adds another C++ dependency.

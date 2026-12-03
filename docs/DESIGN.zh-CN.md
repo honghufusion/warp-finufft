@@ -126,6 +126,10 @@ bounce integral 的查询点每次迭代都会变，但 `n_modes`、`eps`、`dty
 - `setpts` 内部可能排序/分配，性能要单独 benchmark；
 - 不要把 `makeplan` 放进每次调用的热路径。
 
+Python cache 由可重入锁保护。plan key 包含 device 和 stream，因此 `cuda:0`
+和 `cuda:1` 不会共享 plan。plan 本身不支持两个线程同时 execute；线程安全的是
+cache。
+
 ### 3.4 stream 与 CUDA graph
 
 Warp 侧：
@@ -139,10 +143,13 @@ opts.gpu_stream = stream
 
 - 如果调用方使用 `wp.ScopedStream` 切换到别的 stream，旧 plan 的
   `gpu_stream` 不再匹配，必须重建或 cache key 加 stream。
-- `makeplan` 里可能有分配和 Thrust 调用，不建议放进 CUDA graph capture。
-- `setpts` / `execute` 是否可以 capture 需要 phase 3 实测。
-- 如果不可 capture，NUFFT 路径要显式退出 capture 区域，或者提供
-  non-graph fallback。
+- `makeplan` 里可能有分配和 Thrust 调用，不要放进 CUDA graph capture。
+  Python 层会检测 `stream.is_capturing`，如果所需 plan 未缓存就报错。
+- 在 CUDA 12.9 的实测中，plan 先在 capture 外 warmup 后，`setpts` /
+  `execute` **可以** capture。测试会 capture 一次 type-2 调用、回放 graph
+  并与 oracle 对拍。
+- 如果未来 cuFINUFFT 构建不支持 capture，文档中的 fallback 是普通
+  non-captured 调用；plan cache 和 stream key 不变。
 
 ### 3.5 错误处理
 
@@ -299,17 +306,27 @@ DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
 
 ---
 
+## 7.1 性能
+
+`benchmarks/bench_nufft.py` 扫描 type-2 的 `K`、`Q`、`ntrans` 和 `eps`。
+测试 GPU 上，cuFINUFFT 路径在采样 bounce 规模约 0.10–0.16 ms；同机 NumPy
+直接 DFT 约 3.3–519 ms。共享点的 `ntrans=4` 约是单次 transform 的 1.5 倍，
+而不是 4 倍，说明 batch 路径确实有效。完整表格和建议见
+`benchmarks/README.md`。
+
 ## 8. 未决问题
 
 - cuFINUFFT 2.6.0 的 `gpu_stream` 是否能在 plan 创建后安全切换？
   当前结论：不能，cache key 必须包含 stream。
-- `setpts` 是否 CUDA-graph capture-safe？需要 phase 3 实测。
+- `setpts` 是否 CUDA-graph capture-safe？phase 3 已确认：warmup 后可以；
+  plan 必须在 capture 外创建。
 - 3D double 的 shared-memory 限制是否需要在 `Opts` 层自动降级到
   `gpu_method=1`？jax-finufft 在 `update_opts` 里做了这个处理。
 - `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 已确定：
   广播 leading shape，用指针 stride 元数据，单例点轴在 block 连续时放进
   `ntrans`。
 - warpdesc bounce 规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
-  用它来定运行时阈值。
+  `benchmarks/bench_nufft.py` 提供可复现扫描；当前启发式是 `KQ < ~1e6`
+  用 direct-sum，`KQ > ~1e7` 用 cuFINUFFT，实际阈值按目标应用实测。
 - 如果启用 CPU FINUFFT，用 FFTW3 还是 DUCC0？FFTW3 是默认选择，但它是
   GPLv2+；DUCC0 避开该许可证，但增加另一个 C++ 依赖。

@@ -10,12 +10,13 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 2 (0.0.1.dev0).**
+> **Status: Phase 3 (0.0.1.dev0).**
 > The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
-> submodule, optional CPU backend, and the full type-1/2/3 value path for
-> 1D/2D/3D are implemented, including single precision, broadcasting, and
-> batching. Autodiff remains a later phase; see
-> [`docs/TASKS.md`](docs/TASKS.md).
+> submodule, optional CPU backend, type-1/2/3 value path for 1D/2D/3D,
+> single precision, broadcasting, and batching are implemented. Phase 3 adds
+> zero-copy pointer dispatch, per-device/stream plan caching, CUDA graph
+> capture support, and reproducible benchmarks. Autodiff remains a later
+> phase; see [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 
@@ -79,15 +80,20 @@ warp-finufft-v0.0.1-dev.git/
 ├── pyproject.toml          # scikit-build-core project
 ├── csrc/
 │   ├── bindings.cpp        # nanobind module
+│   ├── plan.*              # typed Plan: type 1/2/3, ntrans
 │   └── cufinufft_wrapper.* # typed makeplan/setpts/execute/destroy helpers
 ├── src/warp_finufft/
 │   ├── __init__.py
-│   ├── _backend.py         # native backend dispatch
+│   ├── _backend.py         # native/fallback dispatch, plan cache
+│   ├── _reference.py       # direct-DFT oracle and CPU fallback
 │   ├── _version.py
 │   ├── ops.py              # public nufft1/2/3
 │   ├── options.py          # jax-finufft-compatible Opts
-│   └── shapes.py           # broadcasting / flattening (phase 2)
+│   └── shapes.py           # broadcasting / flattening
 ├── tests/
+├── benchmarks/
+│   ├── README.md
+│   └── bench_nufft.py
 ├── docs/
 │   ├── README.md
 │   ├── DESIGN.md
@@ -143,6 +149,15 @@ Check that the extension and selected backend are reachable:
 import warp_finufft as wf
 print(wf.__version__)
 print(wf.backend_info())
+```
+
+## Benchmarks
+
+Reproducible type-2 sweeps live in [`benchmarks/`](benchmarks/README.md):
+
+```bash
+PYTHONPATH=src python benchmarks/bench_nufft.py --backend warp --reps 20
+PYTHONPATH=src python benchmarks/bench_nufft.py --backend reference --reps 5
 ```
 
 ## Upstream versions

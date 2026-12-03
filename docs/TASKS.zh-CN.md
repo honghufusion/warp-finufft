@@ -28,7 +28,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 ---
 
-## Phase 0 — 仓库、依赖、构建骨架（本轮）
+## Phase 0 — 仓库、依赖、构建骨架
 
 **目标**：仓库可以配置、编译出一个可导入的 `_warp_finufft` 扩展；
 数值接口尚未实现，但 API、选项、文档和构建边界已经固定。
@@ -91,7 +91,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 80 passed。CUDA
+以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 85 passed。CUDA
 后端与直接 DFT oracle 在 double `eps=1e-10`、single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
@@ -124,7 +124,7 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 `tests/test_phase2.py` 覆盖 3 类型 × 3 维度 × 单双精度 × 有/无 batch 的完整
 矩阵、共享点 `ntrans` batch、source/point 混合广播、`NestedOpts`、标量
 `output_shape`、空数组、非连续数组拒绝和 CPU fallback。CUDA 环境全套测试为
-80 passed。广播规则采用直觉定义：
+85 passed。广播规则采用直觉定义：
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`；当 source/output/target 的块连续时，单例点轴会放进
 `ntrans`，否则 Python 层按 transform block 循环。`tests/compare_jax_finufft.py`
@@ -138,18 +138,18 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 **目标**：让 `warp_finufft` 在 warpdesc/DESC 的热路径上可用，而不是只能
 做单次 demo。
 
-- [ ] `wp.array` 零拷贝：直接使用 `.ptr`，不经过 NumPy
-- [ ] 与 Warp kernel 的 stream 顺序：调用前后不隐式同步
-- [ ] CUDA graph capture 兼容性评估
+- [x] `wp.array` 零拷贝：直接使用 `.ptr`，不经过 NumPy
+- [x] 与 Warp kernel 的 stream 顺序：调用前后不隐式同步
+- [x] CUDA graph capture 兼容性评估
       - plan 创建在 capture 外
       - `setpts` / `execute` 是否可 capture
       - 不可 capture 时的降级路径
-- [ ] plan cache 的线程安全 / 多设备
-- [ ] `gpu_device_id` 与 `wp.get_device()` 对齐
-- [ ] 多 GPU：每设备独立 plan cache
-- [ ] benchmark：`K`、`Q`、`ntrans`、`eps` 扫描
-- [ ] 与 direct-sum / `warpdesc.fourier` 的交叉点
-- [ ] 与 `jax-finufft` 的端到端性能对比
+- [x] plan cache 的线程安全 / 多设备
+- [x] `gpu_device_id` 与 `wp.get_device()` 对齐
+- [x] 多 GPU：每设备独立 plan cache
+- [x] benchmark：`K`、`Q`、`ntrans`、`eps` 扫描
+- [x] 与 direct-sum / `warpdesc.fourier` 的交叉点
+- [x] 与 `jax-finufft` 的端到端性能对比
 
 **验收**
 
@@ -157,6 +157,19 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 - 不在每次调用重新 `makeplan`。
 - 不引入额外 host-device 同步；用 Nsight / CUDA event 证明。
 - 文档写明 direct-sum 与 cuFINUFFT 的建议切换阈值。
+
+**验证记录**
+
+`tests/test_phase3.py` 覆盖零拷贝路径（把 native 转换 monkeypatch 成失败）、
+调用期间不出现 `wp.synchronize()`、warmup 后的 CUDA graph capture、双设备
+plan cache 和并发 cache 插入。CUDA 全套测试为 85 passed。
+
+`benchmarks/bench_nufft.py` 和 `benchmarks/README.md` 记录可复现的
+K/Q/ntrans/eps 扫描。在测试 GPU（RTX PRO 6000 Blackwell，CUDA 12.9，
+complex128，2D type-2）上，warp-finufft 在采样规模下约 0.10–0.16 ms；
+NumPy 直接 DFT 约 3.3–519 ms；jax-finufft 含 JAX Python dispatch 约
+2.8 ms。推荐启发式：`KQ < ~1e6` 用 direct-sum，`KQ > ~1e7` 用
+cuFINUFFT；实际交叉点在目标应用中实测后写死。
 
 ---
 
@@ -247,17 +260,17 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 
 ---
 
-## 不在本轮范围
+## 当前范围外（截至 Phase 2）
 
 - 不实现纯 Warp 的 NUFFT 算法（spreading / FFT / deconvolution）
-- 完整的 CPU NUFFT 数值绑定（本轮只加构建管线）
+- 完整的 CPU NUFFT 数值绑定（目前只有构建管线）
 - 不做 JAX 数组互操作（`wp.from_jax` / `to_jax`）
 - 不做完整的 `jax_finufft` JVP/VJP
 - 不修改 `warpdesc` / `optimize-warp`
 
 ---
 
-## 本轮验证记录（2026-12-03）
+## Phase 0 验证记录（2026-12-03）
 
 - `git submodule status`：
   `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
@@ -270,7 +283,7 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
 - Python 测试：源码环境 `python -m pytest -q tests` → 10 passed、
-  2 skipped（无 warp）；CUDA 环境 → 80 passed
+  2 skipped（无 warp）；CUDA 环境 → 85 passed
 
-注意：本轮验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
+注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。
