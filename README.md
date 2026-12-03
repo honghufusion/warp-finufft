@@ -1,0 +1,139 @@
+# warp-finufft
+
+Warp bindings for the Flatiron Institute Nonuniform Fast Fourier Transform
+library ([FINUFFT](https://github.com/flatironinstitute/finufft)).
+
+`warp-finufft` exposes the same public NUFFT interface as
+[jax-finufft](https://github.com/flatironinstitute/jax-finufft) — `nufft1`,
+`nufft2`, and `nufft3` — but operates on [Warp](https://github.com/NVIDIA/warp)
+arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
+JAX caller can port code by replacing the import and the array type, without
+rethinking the transform API.
+
+> **Status: pre-alpha scaffold (0.0.1.dev0).**
+> The repository, build system, API surface, and vendored FINUFFT 2.6.0
+> submodule are in place.  The numerical binding is being implemented in the
+> phases described in [`docs/TASKS.md`](docs/TASKS.md).  Until phase 1 lands,
+> the public functions validate their arguments and raise
+> `NotImplementedError`.
+
+## Why
+
+`jax-finufft` is a thin JAX FFI layer over FINUFFT/cuFINUFFT.  In the same
+spirit, `warp-finufft` does not reimplement the NUFFT algorithm: it binds
+cuFINUFFT, which already contains the spreading/interpolation kernels and uses
+cuFFT for the oversampled FFT.  That keeps the project small and keeps the
+numerical behaviour on the same code path as the JAX package.
+
+The main differences from `jax-finufft` are consequences of the host framework:
+
+| | `jax-finufft` | `warp-finufft` |
+|---|---|---|
+| array type | JAX arrays | `wp.array` |
+| complex storage | native complex dtypes | interleaved `wp.vec2f` / `wp.vec2d` |
+| execution | JAX primitive, JIT/vmap | host-orchestrated cuFINUFFT launch |
+| autodiff | `custom_jvp` + transpose rules | planned: explicit JVP/VJP or direct-kernel fallback |
+| stream | XLA platform stream | Warp stream (`wp.get_stream()`) |
+| backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA first; CPU fallback planned |
+
+`warp_finufft` intentionally targets CUDA first.  A future CPU path will use a
+direct DFT / Warp kernel fallback rather than shipping the FINUFFT CPU stack in
+the default wheel.
+
+## Planned API
+
+The signatures mirror `jax_finufft.ops`:
+
+```python
+nufft1(output_shape, source, *points, iflag=1,  eps=1e-6, opts=None)
+nufft2(source, *points,               iflag=-1, eps=1e-6, opts=None)
+nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
+```
+
+For Warp, complex arrays are stored as interleaved `vec2` values:
+
+```python
+import numpy as np
+import warp as wp
+import warp_finufft as wf
+
+# One-sided complex coefficients, shape (n_k,), as interleaved doubles.
+f = wp.array(np.zeros(n_k, dtype=np.complex128).view(np.float64),
+             dtype=wp.vec2d)
+x = wp.array(points, dtype=wp.float64)
+
+c = wf.nufft2(f, x, eps=1e-9)   # planned phase 1
+```
+
+`Opts` mirrors the `jax-finufft` option set (`modeord`, `upsampfac`,
+`gpu_method`, `gpu_sort`, …), with CUDA options mapped to the
+`cufinufft_opts` fields.  See [`src/warp_finufft/options.py`](src/warp_finufft/options.py).
+
+## Layout
+
+```text
+warp-finufft-v0.0.1-dev.git/
+├── CMakeLists.txt          # nanobind extension + vendored FINUFFT
+├── pyproject.toml          # scikit-build-core project
+├── csrc/
+│   ├── bindings.cpp        # nanobind module
+│   └── cufinufft_wrapper.* # typed makeplan/setpts/execute/destroy helpers
+├── src/warp_finufft/
+│   ├── __init__.py
+│   ├── _backend.py         # native backend dispatch
+│   ├── _version.py
+│   ├── ops.py              # public nufft1/2/3
+│   ├── options.py          # jax-finufft-compatible Opts
+│   └── shapes.py           # broadcasting / flattening (phase 2)
+├── tests/
+├── docs/
+│   ├── README.md
+│   ├── DESIGN.md
+│   ├── DESIGN.zh-CN.md
+│   ├── TASKS.md
+│   ├── TASKS.zh-CN.md
+│   ├── UPSTREAM.md
+│   └── UPSTREAM.zh-CN.md
+└── vendor/finufft/         # git submodule, pinned to v2.6.0
+```
+
+## Build from source
+
+Prerequisites:
+
+- CUDA toolkit (12.x tested; `nvcc` on `PATH`)
+- CMake ≥ 3.24
+- Python ≥ 3.10
+- a C++17 compiler
+
+```bash
+git clone --recursive <this-repo>
+cd warp-finufft-v0.0.1-dev.git
+
+# Editable install; scikit-build-core invokes CMake and nanobind.
+pip install -e '.[test]'
+```
+
+If the submodule was not cloned recursively:
+
+```bash
+git submodule update --init --recursive
+```
+
+Check that the extension and cuFINUFFT are reachable:
+
+```python
+import warp_finufft as wf
+print(wf.__version__)
+print(wf.backend_info())
+```
+
+## Upstream versions
+
+- `jax-finufft` reference: **v1.3.1**
+- `finufft` submodule: **v2.6.0** (`dba30cc661af060250d1720f79e7828f0489976a`)
+
+## License
+
+Apache-2.0.  The binding is derived in part from `jax-finufft` (Apache-2.0) and
+links against FINUFFT (Apache-2.0).  See [`NOTICE`](NOTICE) for attribution.
