@@ -63,10 +63,3 @@ def test_nufft_argument_validation():
 def test_nufft2_rejects_non_warp_input():
     with pytest.raises(TypeError):
         wf.nufft2(np.zeros((4,), dtype=complex), np.zeros((3,)))
-
-
-def test_nufft1_and_nufft3_are_phase_2():
-    with pytest.raises(NotImplementedError):
-        wf.nufft1((4,), np.zeros((3,), dtype=complex), np.zeros(3))
-    with pytest.raises(NotImplementedError):
-        wf.nufft3(np.zeros((3,), dtype=complex), np.zeros(3), np.zeros(3))
