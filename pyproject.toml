@@ -1,0 +1,64 @@
+[build-system]
+requires = ["scikit-build-core>=0.11", "nanobind>=2.9"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "warp-finufft"
+version = "0.0.1.dev0"
+description = "Warp bindings for the Flatiron Institute Nonuniform Fast Fourier Transform library"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [
+    { name = "warp-finufft contributors" },
+]
+keywords = ["nufft", "finufft", "cufinufft", "warp", "cuda", "fft"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Programming Language :: CUDA",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "warp-lang>=1.17",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0", "numpy"]
+docs = ["sphinx>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/shmilee/warp-finufft"
+Upstream-jax = "https://github.com/flatironinstitute/jax-finufft"
+Upstream-finufft = "https://github.com/flatironinstitute/finufft"
+
+[tool.scikit-build]
+cmake.version = ">=3.24"
+cmake.build-type = "Release"
+wheel.install-dir = "warp_finufft"
+build-dir = "build/{wheel_tag}"
+minimum-version = "0.11"
+sdist.include = [
+    "src/warp_finufft/_version.py",
+    "CMakeLists.txt",
+    "csrc/**",
+]
+
+[tool.scikit-build.cmake.define]
+WARP_FINUFFT_USE_CUDA = "ON"
+WARP_FINUFFT_BUILD_TESTS = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
