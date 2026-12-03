@@ -30,10 +30,12 @@ def _outer_modes(points: list[np.ndarray], n_modes: tuple[int, ...],
     phases = []
     ndim = len(n_modes)
     for d, n in enumerate(n_modes):
-        shape = [1] * (ndim + 1)
-        shape[d] = n
+        lead = points[d].shape[:-1]
+        shape = [1] * (len(lead) + ndim + 1)
+        shape[len(lead) + d] = n
         k = frequencies(n, modeord).reshape(shape)
-        phases.append(k * points[d][..., None, :])
+        p = points[d].reshape(lead + (1,) * ndim + (points[d].shape[-1],))
+        phases.append(k * p)
     return sum(phases)
 
 
@@ -42,7 +44,10 @@ def nufft1(output_shape, source, *points, iflag=1, modeord=0):
     source = np.asarray(source)
     points = [np.asarray(x) for x in points]
     phases = _outer_modes(points, output_shape, modeord)
-    return np.sum(source[..., None, :] * np.exp(1j * iflag * phases), axis=-1)
+    src = source.reshape(
+        source.shape[:-1] + (1,) * len(output_shape) + (source.shape[-1],)
+    )
+    return np.sum(src * np.exp(1j * iflag * phases), axis=-1)
 
 
 def nufft2(source, *points, iflag=-1, modeord=0):
@@ -60,4 +65,4 @@ def nufft3(source, *points, iflag=-1):
     x = [np.asarray(p) for p in points[:ndim]]
     s = [np.asarray(p) for p in points[ndim:]]
     phases = sum(s[d][..., None, :] * x[d][..., :, None] for d in range(ndim))
-    return np.sum(source[..., None, :] * np.exp(1j * iflag * phases), axis=-1)
+    return np.sum(source[..., :, None] * np.exp(1j * iflag * phases), axis=-2)

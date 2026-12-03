@@ -1,8 +1,9 @@
 """Native backend dispatch for :mod:`warp_finufft`.
 
-The compiled module is optional at import time.  Keeping the import lazy lets
-``import warp_finufft`` succeed in a source checkout that has not been built
-yet, and gives a useful error when a numerical call is attempted.
+The compiled module is optional at import time.  The numerical path uses
+cuFINUFFT when a CUDA extension is available and falls back to the direct-DFT
+reference otherwise.  Batch and broadcast metadata is computed without
+materialising arrays; pointer offsets are passed to the native plan.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _reference
+from . import _reference, shapes
 from .options import Opts
 
 try:  # pragma: no cover - depends on the build
@@ -23,19 +24,15 @@ except ImportError as exc:  # pragma: no cover - depends on the build
 else:
     _native_import_error = None
 
-# Plan cache.  The key includes the stream because cuFINUFFT 2.6 binds the
-# stream at plan creation.  Plans are intentionally kept for the process
-# lifetime in phase 1; a bounded cache is a phase 3 concern.
+# The key includes stream/device because cuFINUFFT binds both at makeplan.
 _PLANS: dict[tuple[Any, ...], Any] = {}
 
 
 def native_available() -> bool:
-    """Whether the compiled extension can be imported."""
     return _native is not None
 
 
 def backend_info() -> dict[str, Any]:
-    """Return build and device information from the native module."""
     if _native is None:
         return {
             "name": "warp_finufft",
@@ -50,7 +47,7 @@ def backend_info() -> dict[str, Any]:
 def _warp():
     try:
         import warp as wp
-    except ImportError as exc:  # pragma: no cover - depends on the environment
+    except ImportError as exc:  # pragma: no cover
         raise ImportError(
             "warp_finufft requires warp-lang for array inputs. "
             "Install it with 'pip install warp-lang'."
@@ -84,22 +81,9 @@ def _complex_to_warp(values: np.ndarray, dtype, device):
     return wp.array(interleaved, dtype=dtype, device=device)
 
 
-def _reference_nufft2(source, points, iflag, eps, opts):
-    # The reference is exact, so eps is intentionally unused.
-    del eps
-    wp = _warp()
-    result = _reference.nufft2(
-        _complex_from_warp(source),
-        *[point.numpy() for point in points],
-        iflag=iflag,
-        modeord=int(opts.modeord),
-    )
-    return _complex_to_warp(result, source.dtype, source.device)
-
-
-def _validate_nufft2(source, points, opts):
+def _check_arrays(source, points, targets, opts):
     _require_warp_array("source", source)
-    for i, point in enumerate(points):
+    for i, point in enumerate(points + targets):
         _require_warp_array(f"points[{i}]", point)
 
     wp = _warp()
@@ -107,44 +91,58 @@ def _validate_nufft2(source, points, opts):
         raise TypeError("source dtype must be wp.vec2d or wp.vec2f")
     single = source.dtype is wp.vec2f
     point_dtype = wp.float32 if single else wp.float64
-    if any(point.dtype is not point_dtype for point in points):
-        raise TypeError(
-            f"point dtype must be {point_dtype.__name__} for source dtype "
-            f"{source.dtype.__name__}"
+    arrays = (source,) + points + targets
+    for i, point in enumerate(points + targets):
+        if point.dtype is not point_dtype:
+            raise TypeError(
+                f"points[{i}] dtype must be {point_dtype.__name__} for source "
+                f"dtype {source.dtype.__name__}"
+            )
+    if any(not array.is_contiguous for array in arrays):
+        raise ValueError("all arrays must be contiguous")
+    aliases = {array.device.alias for array in arrays}
+    if len(aliases) != 1:
+        raise ValueError("source, points, and targets must be on the same device")
+    return single
+
+
+def _broadcast_numpy(raw, target_shape, extra):
+    lead = raw.shape[:-extra] if extra else raw.shape
+    pad = (1,) * (len(target_shape) - len(lead))
+    extra_shape = raw.shape[-extra:] if extra else ()
+    raw = raw.reshape(pad + lead + extra_shape)
+    return np.broadcast_to(raw, target_shape + extra_shape)
+
+
+def _run_reference(nufft_type, idx, source, points, targets, iflag, opts):
+    src = _broadcast_numpy(
+        _complex_from_warp(source), idx.target_shape, len(idx.source_extra)
+    )
+    pts = [_broadcast_numpy(p.numpy(), idx.target_shape, 1) for p in points]
+    tgt = [_broadcast_numpy(t.numpy(), idx.target_shape, 1) for t in targets]
+    if nufft_type == 1:
+        out = _reference.nufft1(
+            idx.output_extra, src, *pts,
+            iflag=iflag, modeord=int(opts.modeord),
         )
-
-    ndim = len(points)
-    if ndim not in (1, 2):
-        raise NotImplementedError(
-            "Phase 1 supports only 1D and 2D type-2 transforms"
+    elif nufft_type == 2:
+        out = _reference.nufft2(
+            src, *pts, iflag=iflag, modeord=int(opts.modeord)
         )
-    if source.ndim != ndim:
-        raise ValueError(
-            "Phase 1 supports unbatched source with one mode axis per dimension"
-        )
-
-    n_modes = tuple(int(n) for n in source.shape)
-    n_points = int(points[0].shape[0])
-    if any(point.ndim != 1 or int(point.shape[0]) != n_points for point in points):
-        raise ValueError("all point arrays must have shape (n_points,)")
-    if any(int(n) <= 0 for n in n_modes):
-        raise ValueError("source mode dimensions must be positive")
-
-    device_aliases = [source.device.alias, *(point.device.alias for point in points)]
-    if len(set(device_aliases)) != 1:
-        raise ValueError("source and points must be on the same device")
-    if not source.is_contiguous or any(not point.is_contiguous for point in points):
-        raise ValueError("source and points must be contiguous")
-
-    return n_modes, n_points, single
+    else:
+        out = _reference.nufft3(src, *pts, *tgt, iflag=iflag)
+    return _complex_to_warp(out, source.dtype, source.device)
 
 
-def _plan_key(n_modes, iflag, eps, single, opts, device, stream):
+def _plan_key(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device, stream):
     return (
-        n_modes,
-        iflag,
-        eps,
-        single,
+        int(nufft_type),
+        int(dim),
+        tuple(n_modes),
+        int(ntrans),
+        int(iflag),
+        float(eps),
+        bool(single),
         int(opts.modeord),
         float(opts.gpu_upsampfac),
         int(opts.gpu_method),
@@ -157,22 +155,24 @@ def _plan_key(n_modes, iflag, eps, single, opts, device, stream):
     )
 
 
-def _get_plan(n_modes, iflag, eps, single, opts, device, stream):
-    key = _plan_key(n_modes, iflag, eps, single, opts, device, stream)
+def _get_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device, stream):
+    key = _plan_key(
+        nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device, stream
+    )
     plan = _PLANS.get(key)
     if plan is None:
         if _native is None:
             raise ImportError(
                 "The compiled warp_finufft extension is not available. "
-                "Build the package with 'pip install -e .' and make sure CUDA "
-                "is discoverable by CMake."
+                "Build the package with 'pip install -e .'."
             ) from _native_import_error
+        native_modes = tuple(n_modes) if nufft_type == 3 else tuple(reversed(n_modes))
         plan = _native.Plan(
-            2,
-            len(n_modes),
-            list(reversed(n_modes)),
+            int(nufft_type),
+            int(dim),
+            list(native_modes),
             int(iflag),
-            1,
+            int(ntrans),
             float(eps),
             bool(single),
             int(opts.modeord),
@@ -189,41 +189,133 @@ def _get_plan(n_modes, iflag, eps, single, opts, device, stream):
     return plan
 
 
-def nufft1(output_shape, source, *points, iflag, eps, opts):
-    raise NotImplementedError(
-        "nufft1 is scheduled for phase 2; see docs/TASKS.md"
-    )
+def _can_use_ntrans(idx, out_view, i_in, nufft_type):
+    if idx.size_bcast <= 1:
+        return False
+    if idx.bcast_axes != (len(idx.target_shape) - 1,):
+        return False
+    itemsize = 2 * int(np.dtype(np.float64).itemsize)
+    if idx.source.dtype.__name__.endswith("f"):
+        itemsize = 2 * int(np.dtype(np.float32).itemsize)
+    source_step = idx.source_ptr(i_in, 1) - idx.source_ptr(i_in, 0)
+    output_step = idx.output_ptr(out_view, i_in, 1) - idx.output_ptr(out_view, i_in, 0)
+    source_block = int(np.prod(idx.source_extra, dtype=np.int64)) * itemsize
+    output_block = int(np.prod(idx.output_extra, dtype=np.int64)) * itemsize
+    if source_step not in (0, source_block) or output_step != output_block:
+        return False
+    if source_step == 0:
+        return False
+    if nufft_type == 3:
+        target_block = idx.n_target * itemsize
+        for dim in range(len(idx.targets)):
+            step = idx.target_ptr(dim, i_in, 1) - idx.target_ptr(dim, i_in, 0)
+            if step not in (0, target_block):
+                return False
+            if step == 0:
+                return False
+    return True
 
 
-def nufft2(source, *points, iflag, eps, opts):
-    opts = opts or Opts()
-    n_modes, n_points, single = _validate_nufft2(source, points, opts)
+def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, single):
     wp = _warp()
-
-    info = backend_info()
-    if not info.get("cuda") or not source.device.is_cuda:
-        return _reference_nufft2(source, points, iflag, eps, opts)
+    out = wp.empty(
+        idx.expected_output_shape,
+        dtype=source.dtype,
+        device=source.device,
+    )
+    out_view = shapes.ArrayView.from_warp(out)
+    dim = len(points)
+    if nufft_type == 1:
+        n_modes = idx.output_extra
+    elif nufft_type == 2:
+        n_modes = tuple(int(n) for n in source.shape[-dim:])
+    else:
+        n_modes = (idx.n_target,)
 
     stream = wp.get_stream(source.device)
     if stream is None:
         raise RuntimeError("Warp did not return a CUDA stream for the device")
 
-    plan = _get_plan(
-        n_modes, iflag, eps, single, opts, source.device, stream.cuda_stream
-    )
-    out = wp.empty(n_points, dtype=source.dtype, device=source.device)
-    # cuFINUFFT uses Fortran order: reverse the point axes as well as n_modes.
-    native_points = tuple(reversed(points))
-    plan.setpts(
-        int(native_points[0].ptr),
-        int(native_points[1].ptr) if len(native_points) > 1 else 0,
-        int(n_points),
-    )
-    plan.execute(int(out.ptr), int(source.ptr))
+    def setpts(plan, i_in, i_trans):
+        pts = tuple(reversed([idx.point_ptr(d, i_in) for d in range(dim)]))
+        if nufft_type == 3:
+            tgt = tuple(
+                reversed([idx.target_ptr(d, i_in, i_trans) for d in range(dim)])
+            )
+            n_k = idx.n_target
+        else:
+            tgt = (0, 0, 0)[: max(0, 3 - dim)]
+            n_k = 0
+        x = pts[0] if len(pts) > 0 else 0
+        y = pts[1] if len(pts) > 1 else 0
+        z = pts[2] if len(pts) > 2 else 0
+        s = tgt[0] if len(tgt) > 0 else 0
+        t = tgt[1] if len(tgt) > 1 else 0
+        u = tgt[2] if len(tgt) > 2 else 0
+        plan.setpts(int(x), int(y), int(z), int(idx.n_points), int(s), int(t),
+                    int(u), int(n_k))
+
+    def execute(plan, i_in, i_trans):
+        src = idx.source_ptr(i_in, i_trans)
+        dst = idx.output_ptr(out_view, i_in, i_trans)
+        if nufft_type == 2:
+            plan.execute(int(dst), int(src))
+        else:
+            plan.execute(int(src), int(dst))
+
+    for i_in in range(idx.size_in):
+        if _can_use_ntrans(idx, out_view, i_in, nufft_type):
+            plan = _get_plan(
+                nufft_type, dim, n_modes, idx.size_bcast, iflag, eps, single,
+                opts, source.device, stream.cuda_stream,
+            )
+            setpts(plan, i_in, 0)
+            execute(plan, i_in, 0)
+            continue
+        for i_trans in range(idx.size_bcast):
+            plan = _get_plan(
+                nufft_type, dim, n_modes, 1, iflag, eps, single,
+                opts, source.device, stream.cuda_stream,
+            )
+            setpts(plan, i_in, i_trans)
+            execute(plan, i_in, i_trans)
     return out
 
 
+def _dispatch(nufft_type, output_shape, source, points, targets, iflag, eps, opts):
+    opts = opts or Opts()
+    _check_arrays(source, points, targets, opts)
+    idx = shapes.broadcast_and_flatten_inputs(
+        nufft_type, output_shape, source, *points, *targets
+    )
+    if idx.n_points == 0 or int(np.prod(idx.expected_output_shape, dtype=np.int64)) == 0:
+        wp = _warp()
+        return wp.zeros(
+            idx.expected_output_shape, dtype=source.dtype, device=source.device
+        )
+    if nufft_type in (1, 3) and int(source.shape[-1]) == 0:
+        wp = _warp()
+        return wp.zeros(
+            idx.expected_output_shape, dtype=source.dtype, device=source.device
+        )
+    if not backend_info().get("cuda") or not source.device.is_cuda:
+        return _run_reference(nufft_type, idx, source, points, targets, iflag, opts)
+    single = source.dtype is _warp().vec2f
+    return _run_native(
+        nufft_type, idx, source, points, targets, iflag, eps, opts, single
+    )
+
+
+def nufft1(output_shape, source, *points, iflag, eps, opts):
+    return _dispatch(1, output_shape, source, points, (), iflag, eps, opts)
+
+
+def nufft2(source, *points, iflag, eps, opts):
+    return _dispatch(2, None, source, points, (), iflag, eps, opts)
+
+
 def nufft3(source, *points, iflag, eps, opts):
-    raise NotImplementedError(
-        "nufft3 is scheduled for phase 2; see docs/TASKS.md"
+    ndim = len(points) // 2
+    return _dispatch(
+        3, None, source, points[:ndim], points[ndim:], iflag, eps, opts
     )
