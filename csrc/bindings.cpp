@@ -48,9 +48,13 @@ NB_MODULE(_warp_finufft, m) {
            nb::arg("gpu_kerevalmeth"), nb::arg("gpu_maxbatchsize"),
            nb::arg("debug"), nb::arg("device_id"), nb::arg("stream"))
       .def("setpts", &warp_finufft::Plan::setpts, nb::arg("x"), nb::arg("y"),
-           nb::arg("n_j"))
-      .def("execute", &warp_finufft::Plan::execute, nb::arg("out"),
-           nb::arg("src"));
+           nb::arg("z"), nb::arg("n_j"), nb::arg("s"), nb::arg("t"),
+           nb::arg("u"), nb::arg("n_k"))
+      .def("execute", &warp_finufft::Plan::execute, nb::arg("c"),
+           nb::arg("fk"))
+      .def_prop_ro("type", &warp_finufft::Plan::type)
+      .def_prop_ro("dim", &warp_finufft::Plan::dim)
+      .def_prop_ro("ntrans", &warp_finufft::Plan::ntrans);
 #endif
 
   m.def("backend_info", []() {

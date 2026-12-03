@@ -25,17 +25,21 @@ Plan::Plan(int type, int dim, const std::vector<int64_t>& n_modes, int iflag,
            int ntrans, double eps, bool single, int modeord, double upsampfac,
            int gpu_method, int gpu_sort, int gpu_kerevalmeth,
            int gpu_maxbatchsize, int debug, int device_id, uint64_t stream)
-    : dim_(dim), single_(single), stream_(stream) {
-  if (type != 2) {
-    throw std::invalid_argument("Phase 1 supports only type-2 plans");
+    : type_(type), dim_(dim), ntrans_(ntrans), single_(single), stream_(stream) {
+  if (type != 1 && type != 2 && type != 3) {
+    throw std::invalid_argument("type must be 1, 2, or 3");
   }
-  if (dim != 1 && dim != 2) {
-    throw std::invalid_argument("Phase 1 supports only 1D and 2D plans");
+  if (dim < 1 || dim > 3) {
+    throw std::invalid_argument("dim must be 1, 2, or 3");
   }
-  if (ntrans != 1) {
-    throw std::invalid_argument("Phase 1 supports ntrans == 1 only");
+  if (ntrans < 1) {
+    throw std::invalid_argument("ntrans must be positive");
   }
-  if (static_cast<int>(n_modes.size()) != dim) {
+  if (type == 3) {
+    if (n_modes.size() != 1) {
+      throw std::invalid_argument("type-3 n_modes must contain n_target");
+    }
+  } else if (static_cast<int>(n_modes.size()) != dim) {
     throw std::invalid_argument("n_modes length must equal dim");
   }
   for (int64_t n : n_modes) {
@@ -75,9 +79,13 @@ void Plan::make_impl(const std::vector<int64_t>& n_modes, int type, int dim,
   opts.gpu_device_id = device_id;
   opts.gpu_stream = reinterpret_cast<void*>(static_cast<uintptr_t>(stream_));
 
-  int64_t n_k[3] = {n_modes[0], 1, 1};
-  if (dim > 1) {
-    n_k[1] = n_modes[1];
+  int64_t n_k[3] = {1, 1, 1};
+  if (type == 3) {
+    n_k[0] = n_modes[0];
+  } else {
+    for (int d = 0; d < dim; ++d) {
+      n_k[d] = n_modes[d];
+    }
   }
 
   plan_t plan = nullptr;
@@ -102,7 +110,8 @@ Plan::~Plan() {
   plan_ = nullptr;
 }
 
-void Plan::setpts(uint64_t x, uint64_t y, int64_t n_j) {
+void Plan::setpts(uint64_t x, uint64_t y, uint64_t z, int64_t n_j,
+                  uint64_t s, uint64_t t, uint64_t u, int64_t n_k) {
   if (plan_ == nullptr) {
     throw std::runtime_error("cuFINUFFT plan is not initialized");
   }
@@ -112,41 +121,46 @@ void Plan::setpts(uint64_t x, uint64_t y, int64_t n_j) {
   if (x == 0) {
     throw std::invalid_argument("x pointer must not be null");
   }
+  if (type_ == 3 && s == 0) {
+    throw std::invalid_argument("type-3 s pointer must not be null");
+  }
 
   int ret = 0;
   if (single_) {
     ret = gpu::setpts<float>(
         reinterpret_cast<gpu::plan_type<float>::type>(plan_), n_j,
-        reinterpret_cast<float*>(x), reinterpret_cast<float*>(y), nullptr, 0,
-        nullptr, nullptr, nullptr);
+        reinterpret_cast<float*>(x), reinterpret_cast<float*>(y),
+        reinterpret_cast<float*>(z), n_k, reinterpret_cast<float*>(s),
+        reinterpret_cast<float*>(t), reinterpret_cast<float*>(u));
   } else {
     ret = gpu::setpts<double>(
         reinterpret_cast<gpu::plan_type<double>::type>(plan_), n_j,
-        reinterpret_cast<double*>(x), reinterpret_cast<double*>(y), nullptr, 0,
-        nullptr, nullptr, nullptr);
+        reinterpret_cast<double*>(x), reinterpret_cast<double*>(y),
+        reinterpret_cast<double*>(z), n_k, reinterpret_cast<double*>(s),
+        reinterpret_cast<double*>(t), reinterpret_cast<double*>(u));
   }
   check_finufft(ret, "cuFINUFFT setpts");
 }
 
-void Plan::execute(uint64_t out, uint64_t src) {
+void Plan::execute(uint64_t c, uint64_t fk) {
   if (plan_ == nullptr) {
     throw std::runtime_error("cuFINUFFT plan is not initialized");
   }
-  if (out == 0 || src == 0) {
-    throw std::invalid_argument("input and output pointers must not be null");
+  if (c == 0 || fk == 0) {
+    throw std::invalid_argument("c and fk pointers must not be null");
   }
 
   int ret = 0;
   if (single_) {
     ret = gpu::execute<float>(
         reinterpret_cast<gpu::plan_type<float>::type>(plan_),
-        reinterpret_cast<std::complex<float>*>(out),
-        reinterpret_cast<std::complex<float>*>(src));
+        reinterpret_cast<std::complex<float>*>(c),
+        reinterpret_cast<std::complex<float>*>(fk));
   } else {
     ret = gpu::execute<double>(
         reinterpret_cast<gpu::plan_type<double>::type>(plan_),
-        reinterpret_cast<std::complex<double>*>(out),
-        reinterpret_cast<std::complex<double>*>(src));
+        reinterpret_cast<std::complex<double>*>(c),
+        reinterpret_cast<std::complex<double>*>(fk));
   }
   check_finufft(ret, "cuFINUFFT execute");
 }
