@@ -6,13 +6,16 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
 
 #include <string>
+#include <vector>
 
 #ifdef WARP_FINUFFT_HAVE_CUDA
 #include <cuda_runtime.h>
 
 #include "cufinufft_wrapper.h"
+#include "plan.h"
 #endif
 
 #ifdef WARP_FINUFFT_HAVE_CPU
@@ -32,6 +35,23 @@ NB_MODULE(_warp_finufft, m) {
     return std::string();
 #endif
   });
+
+#ifdef WARP_FINUFFT_HAVE_CUDA
+  nb::class_<warp_finufft::Plan>(m, "Plan")
+      .def(nb::init<int, int, const std::vector<int64_t>&, int, int, double,
+                    bool, int, double, int, int, int, int, int, int,
+                    uint64_t>(),
+           nb::arg("type"), nb::arg("dim"), nb::arg("n_modes"),
+           nb::arg("iflag"), nb::arg("ntrans"), nb::arg("eps"),
+           nb::arg("single"), nb::arg("modeord"), nb::arg("upsampfac"),
+           nb::arg("gpu_method"), nb::arg("gpu_sort"),
+           nb::arg("gpu_kerevalmeth"), nb::arg("gpu_maxbatchsize"),
+           nb::arg("debug"), nb::arg("device_id"), nb::arg("stream"))
+      .def("setpts", &warp_finufft::Plan::setpts, nb::arg("x"), nb::arg("y"),
+           nb::arg("n_j"))
+      .def("execute", &warp_finufft::Plan::execute, nb::arg("out"),
+           nb::arg("src"));
+#endif
 
   m.def("backend_info", []() {
     nb::dict info;
