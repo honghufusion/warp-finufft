@@ -158,6 +158,21 @@ def test_nufft2_many_calls_keep_one_plan():
     assert len(_backend._PLANS) == before + 1
 
 
+def test_nufft2_stream_is_part_of_plan_key():
+    if not wf.backend_info().get("cuda"):
+        pytest.skip("CUDA backend not built")
+    source, points = _make_case(1, (9,), 15, np.complex128, seed=51)
+    src = _complex_array(source, wp.vec2d, "cuda:0")
+    x = wp.array(points[0], dtype=wp.float64, device="cuda:0")
+    expected = _reference.nufft2(source, *points, iflag=-1, modeord=0)
+    before = len(_backend._PLANS)
+    stream = wp.Stream(device=wp.get_device())
+    with wp.ScopedStream(stream):
+        got = wf.nufft2(src, x, eps=1e-9)
+    assert len(_backend._PLANS) == before + 1
+    assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-9)
+
+
 def test_nufft2_rejects_shape_mismatch():
     source = wp.zeros((4,), dtype=wp.vec2d, device="cpu")
     x = wp.zeros((3,), dtype=wp.float64, device="cpu")
