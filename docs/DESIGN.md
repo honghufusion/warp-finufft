@@ -21,8 +21,8 @@ Design principles:
    in cuFINUFFT.
 2. **Match jax-finufft.** Function names, argument order, defaults, and `Opts`
    fields should stay as close as practical.
-3. **CUDA first.** The first release binds cuFINUFFT only; CPU uses a direct
-   DFT fallback.
+3. **CUDA first.** The default build binds cuFINUFFT only. FINUFFT CPU is an
+   optional backend; when it is absent, CPU uses a direct DFT fallback.
 4. **Do not hide lifetime.** Plan, stream, and device ownership are documented.
 5. **Value path first, AD later.** `wp.Tape` cannot cross an external call;
    avoid pretending it can.
@@ -59,7 +59,7 @@ The mathematical definitions (same as jax-finufft):
 | batch | flatten in `shapes.py` | same flattening rule in phase 2 |
 | AD | `custom_jvp` + transpose | phase 4; value path first |
 | stream | XLA platform stream | `wp.get_stream()` |
-| CPU | FINUFFT CPU | direct DFT fallback (phase 5) |
+| CPU | FINUFFT CPU | FINUFFT CPU (optional) or direct DFT fallback |
 
 `wp.vec2d` stores `(real, imag)` interleaved, matching `cuDoubleComplex`, so the
 native layer can pass `wp.array.ptr` directly to cuFINUFFT without a copy.
@@ -248,6 +248,8 @@ Keep them in `benchmarks/`, separate from unit tests. Record:
 - CMake ≥ 3.24
 - nanobind ≥ 2.9
 - scikit-build-core ≥ 0.11
+- optional CPU backend: FFTW3 (double + single) and OpenMP; `FINUFFT_USE_DUCC0`
+  can replace FFTW3
 
 ### 6.2 FINUFFT
 
@@ -260,14 +262,16 @@ git submodule update --init --recursive
 Current `CMakeLists.txt` configuration:
 
 ```cmake
-FINUFFT_USE_CPU=OFF
-FINUFFT_USE_CUDA=ON
+FINUFFT_USE_CPU=OFF          # WARP_FINUFFT_USE_CPU, optional
+FINUFFT_USE_CUDA=ON          # WARP_FINUFFT_USE_CUDA
 FINUFFT_STATIC_LINKING=ON
 ```
 
-The default wheel therefore carries only the CUDA backend and does not depend
-on FFTW. The CPU fallback in phase 5 is a direct DFT and does not use the
-FINUFFT CPU stack.
+The default wheel carries only the CUDA backend and does not depend on FFTW.
+`WARP_FINUFFT_USE_CPU=ON` adds FINUFFT CPU and its FFTW3 dependency; that build
+is intended for a separate CPU wheel or a CPU-only environment. When CPU
+FINUFFT is not built, the CPU path uses the direct DFT fallback and the
+practical choice is by measured `KQ` size.
 
 ### 6.3 Why static linking
 
@@ -290,7 +294,8 @@ currently replaces that with direct summation in `warpdesc.fourier` /
 When wiring `warp_finufft` into warpdesc:
 
 1. Keep `nufft2` input/output shapes identical to `jax_finufft`.
-2. Use direct-sum on CPU and `warp_finufft` on CUDA.
+2. Use FINUFFT CPU when it is built and `KQ` is above the measured threshold;
+   otherwise use the direct-sum path. Use `warp_finufft` on CUDA.
 3. Benchmark before replacing every bounce evaluation with NUFFT.
 4. Keep the gradient path on warpdesc's existing dense-matrix / analytic
    derivatives until phase 4 JVP/VJP is validated.
@@ -306,5 +311,7 @@ When wiring `warp_finufft` into warpdesc:
   shared-memory limits? jax-finufft does this in `update_opts`.
 - How should jax-finufft's `vmap`/batch rules be expressed with Warp arrays?
   Decide in phase 2.
-- Is the CPU fallback pure NumPy or a Warp kernel? Decide from performance
-  targets.
+- What is the measured direct-DFT vs. FINUFFT CPU crossover for the warpdesc
+  bounce sizes? Use it to set the runtime dispatch threshold.
+- If CPU FINUFFT is enabled, should it use FFTW3 or DUCC0? FFTW3 is the default
+  and is GPLv2+; DUCC0 avoids that license but adds another C++ dependency.

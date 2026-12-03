@@ -20,7 +20,8 @@ English version: [`DESIGN.md`](DESIGN.md).
 
 1. **算法不重写**。spreading、deconvolution、type-3 都交给 cuFINUFFT。
 2. **接口对齐 jax-finufft**。函数名、参数顺序、默认值、`Opts` 字段尽量一致。
-3. **CUDA 优先**。第一版只绑定 cuFINUFFT；CPU 用直接 DFT fallback。
+3. **CUDA 优先**。默认构建只绑定 cuFINUFFT。FINUFFT CPU 是可选后端；
+   没有它时，CPU 走直接 DFT fallback。
 4. **不隐藏生命周期**。plan、stream、device 的所有权在文档中写清楚。
 5. **先 value path，后 AD**。`wp.Tape` 无法自动穿过外部调用，不做“看起来可微”的假象。
 
@@ -54,7 +55,7 @@ nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 | batch | `shapes.py` 广播后压平 | phase 2 实现同样的压平规则 |
 | AD | `custom_jvp` + transpose | phase 4；先只做 value path |
 | stream | XLA platform stream | `wp.get_stream()` |
-| CPU | FINUFFT CPU | 直接 DFT fallback（phase 5） |
+| CPU | FINUFFT CPU | FINUFFT CPU（可选）或直接 DFT fallback |
 
 `wp.vec2d` 的内存布局是 `(real, imag)` 交错，和 `cuDoubleComplex` 一致，
 所以 native 层可以直接把 `wp.array.ptr` 交给 cuFINUFFT，不需要拷贝。
@@ -233,6 +234,8 @@ f_k = sum_j c_j * exp(1j * iflag * (k @ x_j))
 - CMake ≥ 3.24
 - nanobind ≥ 2.9
 - scikit-build-core ≥ 0.11
+- 可选 CPU 后端：FFTW3（double + single）和 OpenMP；可用
+  `FINUFFT_USE_DUCC0` 替代 FFTW3
 
 ### 6.2 FINUFFT
 
@@ -245,13 +248,15 @@ git submodule update --init --recursive
 `CMakeLists.txt` 当前设置：
 
 ```cmake
-FINUFFT_USE_CPU=OFF
-FINUFFT_USE_CUDA=ON
+FINUFFT_USE_CPU=OFF          # WARP_FINUFFT_USE_CPU，可选
+FINUFFT_USE_CUDA=ON          # WARP_FINUFFT_USE_CUDA
 FINUFFT_STATIC_LINKING=ON
 ```
 
-这样默认 wheel 只带 CUDA 后端，不引入 FFTW。CPU fallback 在 phase 5
-用直接 DFT 实现，不依赖 FINUFFT CPU。
+默认 wheel 只带 CUDA 后端，不引入 FFTW。`WARP_FINUFFT_USE_CPU=ON`
+会加入 FINUFFT CPU 和 FFTW3 依赖，适合单独的 CPU wheel 或纯 CPU 环境。
+没有构建 CPU FINUFFT 时，CPU 路径使用直接 DFT fallback；具体选哪条路径
+按实测的 `KQ` 规模决定。
 
 ### 6.3 为什么用静态链接
 
@@ -272,7 +277,8 @@ DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
 `warp_finufft` 接入 warpdesc 时建议：
 
 1. 保持 `nufft2` 的输入输出形状与 `jax_finufft` 一致；
-2. 让 warpdesc 在 CPU 上走 direct-sum，在 CUDA 上走 `warp_finufft`；
+2. CPU 上如果构建了 FINUFFT CPU 且 `KQ` 超过实测阈值，用 FINUFFT CPU；
+   否则走 direct-sum。CUDA 上走 `warp_finufft`；
 3. 用 benchmark 决定 `KQ` 阈值，不要默认把所有 bounce 求值换成 NUFFT；
 4. 梯度路径继续用 warpdesc 现有的稠密矩阵/解析导数，除非 phase 4 的
    JVP/VJP 已经验证。
@@ -287,4 +293,7 @@ DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
 - 3D double 的 shared-memory 限制是否需要在 `Opts` 层自动降级到
   `gpu_method=1`？jax-finufft 在 `update_opts` 里做了这个处理。
 - `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 决定。
-- CPU fallback 是纯 NumPy 还是 Warp kernel？按性能目标再定。
+- warpdesc bounce 规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
+  用它来定运行时阈值。
+- 如果启用 CPU FINUFFT，用 FFTW3 还是 DUCC0？FFTW3 是默认选择，但它是
+  GPLv2+；DUCC0 避开该许可证，但增加另一个 C++ 依赖。

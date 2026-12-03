@@ -44,6 +44,7 @@ documentation, and build boundary are fixed.
 - [x] `src/warp_finufft/` package skeleton: `ops`, `options`, `_backend`,
       `shapes`
 - [x] `csrc/`: nanobind entry point + typed cuFINUFFT wrapper
+- [x] Optional FINUFFT CPU build flag and backend discovery
 - [x] `docs/TASKS.md`, `docs/DESIGN.md`
 - [x] `README.md`, `LICENSE`, `NOTICE`, `.gitignore`
 
@@ -176,7 +177,12 @@ letting `wp.Tape` silently skip the external call.
       - or a standalone shared library bundled in the wheel
 - [ ] Wheel variants for CUDA 12.x / 13.x
 - [ ] CI for `pip install -e .` / `pip wheel`
-- [ ] CPU fallback: direct DFT or a NumPy reference backend
+- [ ] CPU backend matrix
+      - optional FINUFFT CPU build (`WARP_FINUFFT_USE_CPU=ON`) with FFTW3 or
+        DUCC0
+      - direct DFT fallback with zero external dependencies
+      - runtime dispatch by measured `KQ` threshold
+- [ ] Separate CUDA and CPU wheel variants (do not force FFTW on CUDA users)
 - [ ] Example integration with `warpdesc` / DESC
 - [ ] Minimal migration guide from `jax_finufft`
 - [ ] Compatibility matrix (Warp, CUDA, FINUFFT)
@@ -237,7 +243,7 @@ letting `wp.Tape` silently skip the external call.
 
 - Reimplementing the NUFFT algorithm in pure Warp (spreading / FFT /
   deconvolution)
-- CPU FINUFFT bindings
+- Full CPU NUFFT numerical bindings (this round adds build plumbing only)
 - JAX array interoperability (`wp.from_jax` / `to_jax`)
 - Full `jax_finufft` JVP/VJP
 - Modifying `warpdesc` / `optimize-warp`
@@ -250,10 +256,15 @@ letting `wp.Tape` silently skip the external call.
   `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
 - CMake configuration: CUDA 12.8, `FINUFFT_USE_CPU=OFF`,
   `FINUFFT_USE_CUDA=ON`
-- Build: `_warp_finufft` linked against static `libcufinufft.a`
-- Smoke test: `backend_info()` returns `native=True`, `cuda=True`,
-  `cuda_device_count=8`, `cufinufft_version=2.6.0`
+- CUDA build: `_warp_finufft` linked against static `libcufinufft.a`
+- CPU build: `WARP_FINUFFT_USE_CPU=ON`, `WARP_FINUFFT_USE_CUDA=OFF` linked
+  against static `libfinufft.a` and system FFTW3; `backend_info()` reports
+  `cpu=True`
+- Smoke test (CUDA-only build): `backend_info()` returns `native=True`,
+  `cuda=True`, `cuda_device_count=8`, `cufinufft_version=2.6.0`, `cpu=False`
+- Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
+  `finufft_version=2.6.0`, `cuda=False`
 - Python tests: `python -m pytest -q tests` → 10 passed
 
-This round only verifies that the project builds, imports, and discovers
-cuFINUFFT. The `nufft1/2/3` numerical path is still Phase 1 work.
+This round verifies the build plumbing and backend discovery. The
+`nufft1/2/3` numerical path is still Phase 1 work.

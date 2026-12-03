@@ -40,6 +40,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 - [x] `CMakeLists.txt`（FINUFFT 子目录、CUDA、nanobind 扩展）
 - [x] `src/warp_finufft/` 包骨架：`ops`、`options`、`_backend`、`shapes`
 - [x] `csrc/`：nanobind 入口 + cuFINUFFT typed wrapper
+- [x] 可选 FINUFFT CPU 构建开关和后端发现
 - [x] `docs/TASKS.md`、`docs/DESIGN.md`
 - [x] `README.md`、`LICENSE`、`NOTICE`、`.gitignore`
 
@@ -165,7 +166,12 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
       - 或独立 shared library + wheel 内打包
 - [ ] CUDA 12.x / 13.x 的 wheel 变体
 - [ ] `pip install -e .` / `pip wheel` 的 CI
-- [ ] CPU fallback：直接 DFT 或 NumPy 参考实现
+- [ ] CPU 后端矩阵
+      - 可选 FINUFFT CPU 构建（`WARP_FINUFFT_USE_CPU=ON`），依赖 FFTW3 或
+        DUCC0
+      - 零额外依赖的直接 DFT fallback
+      - 按实测 `KQ` 阈值做运行时分派
+- [ ] 分离 CUDA 与 CPU wheel 变体，不把 FFTW 强加给 CUDA 用户
 - [ ] `warpdesc` / DESC 的接入示例
 - [ ] 最小使用文档：从 `jax_finufft` 迁移的 diff
 - [ ] 版本兼容矩阵（Warp、CUDA、FINUFFT）
@@ -223,7 +229,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 ## 不在本轮范围
 
 - 不实现纯 Warp 的 NUFFT 算法（spreading / FFT / deconvolution）
-- 不做 CPU FINUFFT 绑定
+- 完整的 CPU NUFFT 数值绑定（本轮只加构建管线）
 - 不做 JAX 数组互操作（`wp.from_jax` / `to_jax`）
 - 不做完整的 `jax_finufft` JVP/VJP
 - 不修改 `warpdesc` / `optimize-warp`
@@ -235,10 +241,14 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 - `git submodule status`：
   `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
 - CMake 配置：CUDA 12.8，`FINUFFT_USE_CPU=OFF`，`FINUFFT_USE_CUDA=ON`
-- 构建：`_warp_finufft` 扩展链接静态 `libcufinufft.a` 成功
-- 冒烟测试：`backend_info()` 返回 `native=True`、`cuda=True`、
-  `cuda_device_count=8`、`cufinufft_version=2.6.0`
+- CUDA 构建：`_warp_finufft` 链接静态 `libcufinufft.a` 成功
+- CPU 构建：`WARP_FINUFFT_USE_CPU=ON`、`WARP_FINUFFT_USE_CUDA=OFF`，
+  链接静态 `libfinufft.a` 和系统 FFTW3；`backend_info()` 返回 `cpu=True`
+- 冒烟测试（CUDA-only）：`backend_info()` 返回 `native=True`、`cuda=True`、
+  `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
+- 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
+  `finufft_version=2.6.0`、`cuda=False`
 - Python 测试：`python -m pytest -q tests` → 10 passed
 
-注意：本轮构建只验证了“能编译、能导入、能发现 cuFINUFFT”，
-`nufft1/2/3` 的数值路径仍按 Phase 1 实现。
+注意：本轮验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
+Phase 1 实现。

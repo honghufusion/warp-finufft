@@ -34,11 +34,12 @@ The main differences from `jax-finufft` are consequences of the host framework:
 | execution | JAX primitive, JIT/vmap | host-orchestrated cuFINUFFT launch |
 | autodiff | `custom_jvp` + transpose rules | planned: explicit JVP/VJP or direct-kernel fallback |
 | stream | XLA platform stream | Warp stream (`wp.get_stream()`) |
-| backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA first; CPU fallback planned |
+| backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA (cuFINUFFT); optional FINUFFT CPU; direct DFT fallback |
 
-`warp_finufft` intentionally targets CUDA first.  A future CPU path will use a
-direct DFT / Warp kernel fallback rather than shipping the FINUFFT CPU stack in
-the default wheel.
+`warp_finufft` targets CUDA first.  The default wheel builds cuFINUFFT only.
+An optional FINUFFT CPU backend can be enabled at build time; when it is not
+built, the CPU path falls back to a direct DFT that has no external
+dependencies.
 
 ## Planned API
 
@@ -101,7 +102,8 @@ warp-finufft-v0.0.1-dev.git/
 
 Prerequisites:
 
-- CUDA toolkit (12.x tested; `nvcc` on `PATH`)
+- CUDA toolkit (12.x tested; default CUDA build)
+- FFTW3 development libraries (only for `WARP_FINUFFT_USE_CPU=ON`)
 - CMake ≥ 3.24
 - Python ≥ 3.10
 - a C++17 compiler
@@ -114,13 +116,21 @@ cd warp-finufft-v0.0.1-dev.git
 pip install -e '.[test]'
 ```
 
+CPU-only build with FINUFFT (adds FFTW3; see `docs/DESIGN.md`):
+
+```bash
+pip install -e '.[test]' \
+  -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+```
+
 If the submodule was not cloned recursively:
 
 ```bash
 git submodule update --init --recursive
 ```
 
-Check that the extension and cuFINUFFT are reachable:
+Check that the extension and selected backend are reachable:
 
 ```python
 import warp_finufft as wf
