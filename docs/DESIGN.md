@@ -231,6 +231,27 @@ For 2D, the Python layer reverses both the point arrays and `n_modes` before
 calling the native plan; the source array itself is not transposed. This
 matches jax-finufft's `lowering.py` and is covered by the 2D parity tests.
 
+### 4.5 Explicit autodiff
+
+`wp.Tape` records Warp kernel launches only; it does not see the external
+cuFINUFFT call.  `warp_finufft.autodiff` therefore provides explicit rules:
+
+- `jvp1`, `jvp2`, `jvp3` for source, point, and (type 3) target tangents;
+- `vjp1`, `vjp2`, `vjp3` for the source-coefficient cotangent.
+
+The JVP uses the same terms as jax-finufft: the tangent transform plus
+`i * iflag * frequency` weighted transforms for each point/target direction.
+The VJP maps type 2 -> type 1 and type 1 -> type 2 (and swaps source/target
+points for type 3), matching jax-finufft's `transpose` and its bilinear
+complex-adjoint convention.
+
+Point-coordinate VJPs are not implemented.  This matches jax-finufft, whose
+transpose returns `None` for points, and keeps the source-coefficient path
+usable without a scatter/reduction kernel.  Elementwise tangent preparation
+(frequency/point weighting) currently uses NumPy for clarity; the transform
+terms themselves run through the native NUFFT.  The warpdesc bounce gradient can
+keep its existing dense/analytic transpose until a point VJP is needed.
+
 ---
 
 ## 5. Testing strategy

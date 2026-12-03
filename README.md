@@ -10,13 +10,13 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 3 (0.0.1.dev0).**
+> **Status: Phase 4 (0.0.1.dev0).**
 > The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
 > submodule, optional CPU backend, type-1/2/3 value path for 1D/2D/3D,
-> single precision, broadcasting, and batching are implemented. Phase 3 adds
-> zero-copy pointer dispatch, per-device/stream plan caching, CUDA graph
-> capture support, and reproducible benchmarks. Autodiff remains a later
-> phase; see [`docs/TASKS.md`](docs/TASKS.md).
+> single precision, broadcasting, batching, zero-copy pointer dispatch,
+> per-device/stream plan caching, CUDA graph capture, and reproducible
+> benchmarks are implemented. Phase 4 adds explicit JVP/VJP rules for source
+> coefficients and point JVPs; see [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 
@@ -52,6 +52,21 @@ nufft2(source, *points,               iflag=-1, eps=1e-6, opts=None)
 nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 ```
 
+Explicit derivatives use the same argument layout:
+
+```python
+jvp1(output_shape, source, *points, tangents=(dsource, *dpoints), ...)
+jvp2(source, *points, tangents=(dsource, *dpoints), ...)
+jvp3(source, *source_points, *targets, tangents=(dsource, *dx, *ds), ...)
+vjp1(output_shape, cotangent, *points, ...)
+vjp2(cotangent, source, *points, ...)
+vjp3(cotangent, source, *source_points, *targets, ...)
+```
+
+`vjp*` returns the source-coefficient gradient; point-coordinate VJPs are not
+implemented, matching jax-finufft's transpose. `wp.Tape` does not see the
+cuFINUFFT call, so these explicit rules are required.
+
 For Warp, complex arrays are stored as interleaved `vec2` values:
 
 ```python
@@ -86,6 +101,7 @@ warp-finufft-v0.0.1-dev.git/
 │   ├── __init__.py
 │   ├── _backend.py         # native/fallback dispatch, plan cache
 │   ├── _reference.py       # direct-DFT oracle and CPU fallback
+│   ├── autodiff.py         # explicit jvp1/2/3 and vjp1/2/3
 │   ├── _version.py
 │   ├── ops.py              # public nufft1/2/3
 │   ├── options.py          # jax-finufft-compatible Opts

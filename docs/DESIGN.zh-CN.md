@@ -212,6 +212,24 @@ cuFINUFFT 把模式数组当作 Fortran 顺序（第一维最快）。2D 时 Pyt
 native plan 前会同时反转点数组和 `n_modes`，源数组本身不转置。这与
 jax-finufft 的 `lowering.py` 一致，并由 2D parity 测试覆盖。
 
+### 4.5 显式自动微分
+
+`wp.Tape` 只记录 Warp kernel launch，看不到外部 cuFINUFFT 调用。因此
+`warp_finufft.autodiff` 提供显式规则：
+
+- `jvp1`、`jvp2`、`jvp3`：对 source、点坐标和（type 3）目标频率的切向；
+- `vjp1`、`vjp2`、`vjp3`：对 source coefficient 的 cotangent。
+
+JVP 使用与 jax-finufft 相同的项：切向变换加上每个点/目标方向的
+`i * iflag * frequency` 加权变换。VJP 把 type 2 映射到 type 1、type 1
+映射到 type 2（type 3 交换 source/target 点），与 jax-finufft 的
+`transpose` 及其双线性复伴随约定一致。
+
+点坐标 VJP 未实现。这与 jax-finufft 对点返回 `None` 的 transpose 一致，
+也避免在没有 scatter/reduction kernel 时引入半成品。逐元素切向准备
+（频率/点权重）目前用 NumPy，保证清晰；实际变换项仍走 native NUFFT。warpdesc 的 bounce
+梯度在需要点 VJP 之前可以继续使用现有稠密/解析转置。
+
 ---
 
 ## 5. 测试策略

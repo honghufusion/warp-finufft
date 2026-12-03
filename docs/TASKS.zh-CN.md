@@ -91,7 +91,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 85 passed。CUDA
+以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 104 passed。CUDA
 后端与直接 DFT oracle 在 double `eps=1e-10`、single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
@@ -124,7 +124,7 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 `tests/test_phase2.py` 覆盖 3 类型 × 3 维度 × 单双精度 × 有/无 batch 的完整
 矩阵、共享点 `ntrans` batch、source/point 混合广播、`NestedOpts`、标量
 `output_shape`、空数组、非连续数组拒绝和 CPU fallback。CUDA 环境全套测试为
-85 passed。广播规则采用直觉定义：
+104 passed。广播规则采用直觉定义：
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`；当 source/output/target 的块连续时，单例点轴会放进
 `ntrans`，否则 Python 层按 transform block 循环。`tests/compare_jax_finufft.py`
@@ -162,7 +162,7 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 
 `tests/test_phase3.py` 覆盖零拷贝路径（把 native 转换 monkeypatch 成失败）、
 调用期间不出现 `wp.synchronize()`、warmup 后的 CUDA graph capture、双设备
-plan cache 和并发 cache 插入。CUDA 全套测试为 85 passed。
+plan cache 和并发 cache 插入。CUDA 全套测试为 104 passed。
 
 `benchmarks/bench_nufft.py` 和 `benchmarks/README.md` 记录可复现的
 K/Q/ntrans/eps 扫描。在测试 GPU（RTX PRO 6000 Blackwell，CUDA 12.9，
@@ -178,18 +178,31 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 **目标**：给需要反向传播的调用方提供明确的 JVP/VJP，而不是让
 `wp.Tape` 静默漏掉外部调用。
 
-- [ ] 确认 `wp.Tape` 不会记录 `cufinufft_execute`，在文档中明确
-- [ ] Type-2 的 JVP：对系数、对点坐标分别求导
-- [ ] Type-2 的 VJP：转置为 type-1（或 type-3）
-- [ ] Type-1 / Type-3 的 JVP/VJP（按需）
-- [ ] Python 层 `custom_jvp` / `custom_vjp` 风格包装，或显式 `jvp`/`vjp`
-- [ ] 有限差分对拍
-- [ ] 与 `jax_finufft` 的 JVP 结果对拍
+- [x] 确认 `wp.Tape` 不会记录 `cufinufft_execute`，在文档中明确
+- [x] Type-2 的 JVP：对系数、对点坐标分别求导
+- [x] Type-2 的 VJP：转置为 type-1（或 type-3）
+- [x] Type-1 / Type-3 的 JVP/VJP（按需）
+- [x] Python 层 `custom_jvp` / `custom_vjp` 风格包装，或显式 `jvp`/`vjp`
+- [x] 有限差分对拍
+- [x] 与 `jax_finufft` 的 JVP 结果对拍
 
 **验收**
 
 - 一阶导数的有限差分相对误差在 `1e-5..1e-7`（按 dtype）。
 - 文档明确：warpdesc 的 bounce 梯度路径是否使用它，还是继续用稠密矩阵。
+
+**验证记录**
+
+`tests/test_phase4.py` 覆盖 type 1/2/3 在 1D/2D/3D 下的 JVP 有限差分、
+同矩阵的 VJP source-coefficient adjoint 恒等式，以及 `wp.Tape` 记录检查
+（`nufft2` 周围记录到的 Warp launch 数为 0）。CUDA 全套测试为 104 passed。
+`tests/compare_jax_finufft_ad.py` 与 jax-finufft 1.3.1 对拍 JVP，最坏绝对
+误差 `6.8e-14`。
+
+显式 API 为 `jvp1`、`jvp2`、`jvp3`、`vjp1`、`vjp2`、`vjp3`。VJP 只对
+source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
+`transpose` 对点返回 `None` 一致。warpdesc 的 bounce 梯度路径在需要点 VJP
+之前可以继续使用现有稠密/解析转置。
 
 ---
 
@@ -283,7 +296,7 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
 - Python 测试：源码环境 `python -m pytest -q tests` → 10 passed、
-  2 skipped（无 warp）；CUDA 环境 → 85 passed
+  4 skipped（无 warp）；CUDA 环境 → 104 passed
 
 注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。
