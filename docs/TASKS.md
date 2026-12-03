@@ -215,7 +215,7 @@ letting `wp.Tape` silently skip the external call.
 1D/2D/3D, the VJP source-coefficient adjoint identity for the same matrix, and
 a `wp.Tape` recording check (zero recorded launches around `nufft2`). The full
 CUDA suite is 104 passed. `tests/compare_jax_finufft_ad.py` compares JVP output
-with jax-finufft 1.3.1 and reports a worst absolute error of `6.8e-14`.
+with jax-finufft 1.3.1 and reports a worst absolute error of `8.2e-14`.
 
 The explicit API is `jvp1`, `jvp2`, `jvp3`, `vjp1`, `vjp2`, `vjp3`.  VJP is
 for the source coefficients; point-coordinate VJPs are not implemented,

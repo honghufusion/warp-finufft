@@ -197,7 +197,7 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 同矩阵的 VJP source-coefficient adjoint 恒等式，以及 `wp.Tape` 记录检查
 （`nufft2` 周围记录到的 Warp launch 数为 0）。CUDA 全套测试为 104 passed。
 `tests/compare_jax_finufft_ad.py` 与 jax-finufft 1.3.1 对拍 JVP，最坏绝对
-误差 `6.8e-14`。
+误差 `8.2e-14`。
 
 显式 API 为 `jvp1`、`jvp2`、`jvp3`、`vjp1`、`vjp2`、`vjp3`。VJP 只对
 source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
