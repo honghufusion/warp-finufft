@@ -114,8 +114,12 @@ def test_nufft2_single_precision_cuda():
     )
 
 
-def test_nufft2_cpu_fallback_uses_reference():
+def test_nufft2_cpu_fallback_uses_reference(monkeypatch):
     source, points = _make_case(2, (5, 4), 19, np.complex128, seed=21)
+    monkeypatch.setattr(
+        _backend, "backend_info",
+        lambda: {"native": True, "cuda": False, "cpu": False},
+    )
     got = wf.nufft2(
         _complex_array(source, wp.vec2d, "cpu"),
         wp.array(points[0], dtype=wp.float64, device="cpu"),

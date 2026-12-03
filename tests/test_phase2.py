@@ -181,7 +181,7 @@ def test_broadcast_source_and_point_batches(nufft_type):
 
 
 @pytest.mark.parametrize("nufft_type", (1, 2, 3))
-def test_cpu_fallback_full_interface(nufft_type):
+def test_cpu_fallback_full_interface(nufft_type, monkeypatch):
     source, points, targets, modes, _ = _make_case(
         nufft_type, 2, True, np.complex128, seed=606
     )
@@ -189,6 +189,11 @@ def test_cpu_fallback_full_interface(nufft_type):
     src = _complex_array(source, np.complex128, device)
     pts = [_real_array(p, np.float64, device) for p in points]
     tgt = [_real_array(t, np.float64, device) for t in targets]
+    # Force the zero-dependency path even when the CPU FINUFFT backend exists.
+    monkeypatch.setattr(
+        _backend, "backend_info",
+        lambda: {"native": True, "cuda": False, "cpu": False},
+    )
     if nufft_type == 1:
         got = wf.nufft1(modes, src, *pts, iflag=1, eps=1e-10)
         expected = _reference.nufft1(modes, source, *points, iflag=1)
