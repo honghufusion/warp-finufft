@@ -98,7 +98,7 @@ no 3D, no broadcast batching yet.
 `tests/test_phase1.py` covers 1D/2D double, single precision, `iflag=+1`,
 `modeord=1`, CPU fallback, plan reuse with changed points, 1000 repeated
 calls, shape/dtype/device validation, and mixed-device rejection. The CUDA
-test run is 27 passed. The CUDA backend agrees with the direct-DFT oracle at
+phase-1 test file is 16 passed; the full suite is 77 passed. The CUDA backend agrees with the direct-DFT oracle at
 `eps=1e-10` (double) and `eps=1e-5` (single). A manual cross-check against
 `jax-finufft` 1.3.1 (CPU and CUDA) on the same 2D inputs agrees with the same
 oracle. The 2D point axes and `n_modes` are reversed before the native call
@@ -110,22 +110,34 @@ because cuFINUFFT uses Fortran order; see `docs/ref/finufft.md`.
 
 **Goal:** match `jax-finufft` behavior, including broadcasting and batching.
 
-- [ ] Type-1: `nufft1(output_shape, source, *points)`
-- [ ] Type-3: `nufft3(source, *points)` (source points + target frequencies)
-- [ ] All of 1D/2D/3D
-- [ ] `iflag`, `eps`, and `modeord` semantics match jax-finufft
-- [ ] `ntrans` batching: flatten broadcastable leading dimensions
-- [ ] Warp version of `shapes.broadcast_and_flatten_inputs`
-- [ ] `NestedOpts` / `unpack_opts` match jax-finufft
-- [ ] Single precision (`vec2f` + `float32` point coordinates)
-- [ ] Boundary cases: scalar, non-contiguous, empty arrays
-- [ ] Test matrix: 3 types × 3 dimensions × single/double × batch/no-batch
+- [x] Type-1: `nufft1(output_shape, source, *points)`
+- [x] Type-3: `nufft3(source, *points)` (source points + target frequencies)
+- [x] All of 1D/2D/3D
+- [x] `iflag`, `eps`, and `modeord` semantics match jax-finufft
+- [x] `ntrans` batching: flatten broadcastable leading dimensions
+- [x] Warp version of `shapes.broadcast_and_flatten_inputs`
+- [x] `NestedOpts` / `unpack_opts` match jax-finufft
+- [x] Single precision (`vec2f` + `float32` point coordinates)
+- [x] Boundary cases: scalar, non-contiguous, empty arrays
+- [x] Test matrix: 3 types × 3 dimensions × single/double × batch/no-batch
 
 **Acceptance**
 
 - Every combination matches the direct DFT.
 - Identical inputs match `jax-finufft` at the `eps` level.
 - Broadcasting rules are documented and tested, not accidental.
+
+**Validation record**
+
+`tests/test_phase2.py` runs the full 3 types × 3 dimensions × single/double ×
+batch/no-batch matrix, shared-point `ntrans` batches, mixed source/point
+broadcasting, NestedOpts selection, scalar `output_shape`, empty arrays,
+non-contiguous rejection, and CPU fallback. In the CUDA environment the whole
+suite is 77 passed. The broadcasting rule is the intuitive one:
+`output_shape = broadcast(source leading shape, all point leading shapes) +
+transform extra axes`; singleton point axes are placed in `ntrans` when the
+source/output/target blocks are contiguous, otherwise the Python layer loops
+over transform blocks.
 
 ---
 
@@ -275,8 +287,8 @@ letting `wp.Tape` silently skip the external call.
   `cuda=True`, `cuda_device_count=8`, `cufinufft_version=2.6.0`, `cpu=False`
 - Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
   `finufft_version=2.6.0`, `cuda=False`
-- Python tests: source checkout `python -m pytest -q tests` → 11 passed,
-  1 skipped (no warp); CUDA environment → 27 passed
+- Python tests: source checkout `python -m pytest -q tests` → 10 passed,
+  2 skipped (no warp); CUDA environment → 77 passed
 
 This round verifies the build plumbing and backend discovery. The
 `nufft1/2/3` numerical path is still Phase 1 work.

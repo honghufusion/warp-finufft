@@ -91,7 +91,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；CUDA 测试为 27 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
+以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 77 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
 single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
@@ -102,22 +102,32 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 
 **目标**：公开 API 的行为与 `jax_finufft` 一致，包括广播和 batch。
 
-- [ ] Type-1：`nufft1(output_shape, source, *points)`
-- [ ] Type-3：`nufft3(source, *points)`（源点 + 目标频率）
-- [ ] 1D/2D/3D 全部维度
-- [ ] `iflag`、`eps`、`modeord` 语义与 jax-finufft 对齐
-- [ ] `ntrans` 批处理：把可广播的 leading dimensions 压平
-- [ ] `shapes.broadcast_and_flatten_inputs` 的 Warp 版本
-- [ ] `NestedOpts` / `unpack_opts` 与 jax-finufft 对齐
-- [ ] 单精度 `vec2f` + `float32` 点坐标
-- [ ] 标量/非连续/空数组等边界情况
-- [ ] 对拍矩阵：3 类型 × 3 维度 × 单双精度 × 有/无 batch
+- [x] Type-1：`nufft1(output_shape, source, *points)`
+- [x] Type-3：`nufft3(source, *points)`（源点 + 目标频率）
+- [x] 1D/2D/3D 全部维度
+- [x] `iflag`、`eps`、`modeord` 语义与 jax-finufft 对齐
+- [x] `ntrans` 批处理：把可广播的 leading dimensions 压平
+- [x] `shapes.broadcast_and_flatten_inputs` 的 Warp 版本
+- [x] `NestedOpts` / `unpack_opts` 与 jax-finufft 对齐
+- [x] 单精度 `vec2f` + `float32` 点坐标
+- [x] 标量/非连续/空数组等边界情况
+- [x] 对拍矩阵：3 类型 × 3 维度 × 单双精度 × 有/无 batch
 
 **验收**
 
 - 所有组合与直接 DFT 对拍通过。
 - 与 `jax-finufft` 相同输入输出在 `eps` 量级一致。
 - 广播规则有文档和测试，不依赖“碰巧能跑”。
+
+**验证记录**
+
+`tests/test_phase2.py` 覆盖 3 类型 × 3 维度 × 单双精度 × 有/无 batch 的完整
+矩阵、共享点 `ntrans` batch、source/point 混合广播、`NestedOpts`、标量
+`output_shape`、空数组、非连续数组拒绝和 CPU fallback。CUDA 环境全套测试为
+77 passed。广播规则采用直觉定义：
+`output_shape = broadcast(source leading shape, all point leading shapes) +
+transform extra axes`；当 source/output/target 的块连续时，单例点轴会放进
+`ntrans`，否则 Python 层按 transform block 循环。
 
 ---
 
@@ -257,8 +267,8 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
   `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
-- Python 测试：源码环境 `python -m pytest -q tests` → 11 passed、
-  1 skipped（无 warp）；CUDA 环境 → 27 passed
+- Python 测试：源码环境 `python -m pytest -q tests` → 10 passed、
+  2 skipped（无 warp）；CUDA 环境 → 77 passed
 
 注意：本轮验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。

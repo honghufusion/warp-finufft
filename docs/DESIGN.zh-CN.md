@@ -52,7 +52,7 @@ nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 | 数组 | `jax.Array` | `wp.array` |
 | 复数 | `complex64/128` | `wp.vec2f/vec2d`（实部/虚部交错） |
 | 执行 | JAX primitive / JIT | Python 入口 + CUDA launch |
-| batch | `shapes.py` 广播后压平 | phase 2 实现同样的压平规则 |
+| batch | `shapes.py` 广播后压平 | 同样规则，已在 `shapes.py` 实现 |
 | AD | `custom_jvp` + transpose | phase 4；先只做 value path |
 | stream | XLA platform stream | `wp.get_stream()` |
 | CPU | FINUFFT CPU | FINUFFT CPU（可选）或直接 DFT fallback |
@@ -173,23 +173,31 @@ Python 入口检查：
 - 数组在同一个 device
 - 连续内存（`wp.array` 默认连续；如果支持 slice，需要显式检查 stride）
 
-### 4.2 shape
+### 4.2 shape 与广播
 
-phase 1 只支持无 batch 的 1D/2D：
+三种变换都支持 1D/2D/3D 和 leading batch 维。leading shape 是 source leading
+shape 与所有 point leading shape 的广播结果：
 
 ```text
-type-2, 1D: source (n_k,),        points (n_j,),        out (n_j,)
-type-2, 2D: source (n_k1, n_k2),  points (n_j,), x2,    out (n_j,)
+output_shape = broadcast(source leading shape, all point leading shapes)
+               + transform extra axes
 ```
 
-phase 2 再按 `jax_finufft.shapes` 的规则处理 leading batch 维。
+extra axes 对 type 1 是输出模式，对 type 2 是非均匀点，对 type 3 是目标频率。
+所有 point 数组都是 singleton 或缺失的轴就是 `ntrans` 轴；这些 transform 共享
+点。source 数组不做转置。
+
+`shapes.broadcast_and_flatten_inputs` 记录 byte strides 并计算指针偏移，
+因此广播不需要物化拷贝。当 source/output/target 的 transform block 连续时，
+使用一个 `ntrans > 1` 的 plan；否则 Python 层按 transform block 循环，使用
+`ntrans = 1`。非连续数组会显式拒绝，而不是静默拷贝。
 
 ### 4.3 `modeord`
 
 `jax_finufft` 的默认 `modeord=0` 是 CMCL 风格（频率从 `-n//2` 到
 `(n-1)//2`），`modeord=1` 是 FFT 风格（0..n//2-1，然后负频率）。
-cuFINUFFT 的 `cufinufft_opts.modeord` 使用同样的约定。phase 1 必须用
-1D 小例子固定这个行为。
+cuFINUFFT 的 `cufinufft_opts.modeord` 使用同样的约定。type-1/type-2 测试
+（包括 2D）固定了这个行为。
 
 ### 4.4 Fortran 顺序
 
@@ -298,7 +306,9 @@ DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
 - `setpts` 是否 CUDA-graph capture-safe？需要 phase 3 实测。
 - 3D double 的 shared-memory 限制是否需要在 `Opts` 层自动降级到
   `gpu_method=1`？jax-finufft 在 `update_opts` 里做了这个处理。
-- `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 决定。
+- `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 已确定：
+  广播 leading shape，用指针 stride 元数据，单例点轴在 block 连续时放进
+  `ntrans`。
 - warpdesc bounce 规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
   用它来定运行时阈值。
 - 如果启用 CPU FINUFFT，用 FFTW3 还是 DUCC0？FFTW3 是默认选择，但它是

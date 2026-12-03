@@ -10,11 +10,12 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 1 (0.0.1.dev0).**
+> **Status: Phase 2 (0.0.1.dev0).**
 > The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
-> submodule, optional CPU backend, and the type-2 value path for unbatched
-> 1D/2D transforms are implemented. Type-1/type-3, batching, and autodiff
-> remain in later phases; see [`docs/TASKS.md`](docs/TASKS.md).
+> submodule, optional CPU backend, and the full type-1/2/3 value path for
+> 1D/2D/3D are implemented, including single precision, broadcasting, and
+> batching. Autodiff remains a later phase; see
+> [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 

@@ -56,7 +56,7 @@ The mathematical definitions (same as jax-finufft):
 | arrays | `jax.Array` | `wp.array` |
 | complex | `complex64/128` | `wp.vec2f/vec2d` (interleaved real/imag) |
 | execution | JAX primitive / JIT | Python entry + CUDA launch |
-| batch | flatten in `shapes.py` | same flattening rule in phase 2 |
+| batch | flatten in `shapes.py` | same rule, implemented in `shapes.py` |
 | AD | `custom_jvp` + transpose | phase 4; value path first |
 | stream | XLA platform stream | `wp.get_stream()` |
 | CPU | FINUFFT CPU | FINUFFT CPU (optional) or direct DFT fallback |
@@ -186,23 +186,35 @@ Python entry points check:
 - memory is contiguous (`wp.array` is contiguous by default; slices need an
   explicit stride check)
 
-### 4.2 Shape
+### 4.2 Shape and broadcasting
 
-Phase 1 supports unbatched 1D/2D only:
+All three transform types support 1D/2D/3D and leading batch dimensions.  The
+leading shape is the broadcast of the source leading shape and all point
+leading shapes:
 
 ```text
-type-2, 1D: source (n_k,),        points (n_j,),        out (n_j,)
-type-2, 2D: source (n_k1, n_k2),  points (n_j,), x2,    out (n_j,)
+output_shape = broadcast(source leading shape, all point leading shapes)
+               + transform extra axes
 ```
 
-Phase 2 adds leading batch dimensions following `jax_finufft.shapes`.
+The extra axes are output modes for type 1, nonuniform points for type 2, and
+target frequencies for type 3.  Axes where every point array is singleton or
+missing are the `ntrans` axes; points are shared across those transforms.  The
+source array is not transposed.
+
+`shapes.broadcast_and_flatten_inputs` records byte strides and computes pointer
+offsets, so broadcasting does not materialise a copy.  When the source/output/
+target transform blocks are contiguous, one plan with `ntrans > 1` is used;
+otherwise the Python layer loops over transform blocks with `ntrans = 1`.
+Non-contiguous arrays are rejected rather than silently copied.
 
 ### 4.3 `modeord`
 
 `jax_finufft` defaults to `modeord=0` (CMCL order: `-n//2` through
 `(n-1)//2`) and supports `modeord=1` (FFT order: 0..n//2-1, then negative
 frequencies). cuFINUFFT uses the same convention in
-`cufinufft_opts.modeord`. Phase 1 must pin this with a small 1D example.
+`cufinufft_opts.modeord`. This is pinned by the type-1/type-2 tests, including
+the 2D case.
 
 ### 4.4 Fortran order
 
@@ -317,7 +329,8 @@ When wiring `warp_finufft` into warpdesc:
 - Should 3D double precision automatically fall back to `gpu_method=1` due to
   shared-memory limits? jax-finufft does this in `update_opts`.
 - How should jax-finufft's `vmap`/batch rules be expressed with Warp arrays?
-  Decide in phase 2.
+  Resolved in phase 2: broadcast leading shapes, use pointer-stride metadata,
+  and place singleton point axes in `ntrans` when the blocks are contiguous.
 - What is the measured direct-DFT vs. FINUFFT CPU crossover for the warpdesc
   bounce sizes? Use it to set the runtime dispatch threshold.
 - If CPU FINUFFT is enabled, should it use FFTW3 or DUCC0? FFTW3 is the default
