@@ -127,7 +127,9 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 77 passed。广播规则采用直觉定义：
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`；当 source/output/target 的块连续时，单例点轴会放进
-`ntrans`，否则 Python 层按 transform block 循环。
+`ntrans`，否则 Python 层按 transform block 循环。`tests/compare_jax_finufft.py`
+是可选的上游对拍脚本；对 jax-finufft 1.3.1，type 1/2/3 在 1D/2D/3D 带 batch
+下的最坏绝对误差为 `1.9e-9`。
 
 ---
 

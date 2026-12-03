@@ -137,7 +137,9 @@ suite is 77 passed. The broadcasting rule is the intuitive one:
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`; singleton point axes are placed in `ntrans` when the
 source/output/target blocks are contiguous, otherwise the Python layer loops
-over transform blocks.
+over transform blocks. `tests/compare_jax_finufft.py` is the optional upstream
+cross-check; against jax-finufft 1.3.1 it reports a worst absolute error of
+`1.9e-9` over type 1/2/3 in 1D/2D/3D with a batch dimension.
 
 ---
 
