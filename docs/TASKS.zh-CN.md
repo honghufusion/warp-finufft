@@ -91,8 +91,8 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 78 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
-single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
+以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 78 passed。CUDA
+后端与直接 DFT oracle 在 double `eps=1e-10`、single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
 
