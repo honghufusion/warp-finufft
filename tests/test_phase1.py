@@ -81,6 +81,22 @@ def test_nufft2_iflag_and_modeord(device):
     assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-9)
 
 
+@pytest.mark.parametrize("device", _devices())
+def test_nufft2_2d_iflag_and_modeord(device):
+    source, points = _make_case(2, (6, 7), 29, np.complex128, seed=9)
+    opts = wf.Opts(modeord=1)
+    got = wf.nufft2(
+        _complex_array(source, wp.vec2d, device),
+        wp.array(points[0], dtype=wp.float64, device=device),
+        wp.array(points[1], dtype=wp.float64, device=device),
+        iflag=1,
+        eps=1e-10,
+        opts=opts,
+    )
+    expected = _reference.nufft2(source, *points, iflag=1, modeord=1)
+    assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-9)
+
+
 def test_nufft2_single_precision_cuda():
     if not wf.backend_info().get("cuda"):
         pytest.skip("CUDA backend not built")
