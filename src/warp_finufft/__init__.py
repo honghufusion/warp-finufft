@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from ._backend import backend_info, native_available
 from ._version import __version__
+from .autodiff import jvp1, jvp2, jvp3, vjp1, vjp2, vjp3
 from .ops import nufft1, nufft2, nufft3
 from .options import (
     DebugLevel,
@@ -34,6 +35,12 @@ __all__ = [
     "nufft1",
     "nufft2",
     "nufft3",
+    "jvp1",
+    "jvp2",
+    "jvp3",
+    "vjp1",
+    "vjp2",
+    "vjp3",
     "Opts",
     "NestedOpts",
     "DebugLevel",
