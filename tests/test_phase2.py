@@ -108,8 +108,8 @@ def test_full_matrix_matches_direct_dft(nufft_type, ndim, dtype, batch):
     assert np.allclose(_complex_numpy(got), expected, rtol=rtol, atol=atol)
 
 
-@pytest.mark.parametrize("nufft_type", (1, 2))
-def test_shared_points_batch_uses_ntrans(nufft_type):
+@pytest.mark.parametrize("nufft_type,dtype", [(1, np.complex128), (2, np.complex128), (1, np.complex64), (2, np.complex64)])
+def test_shared_points_batch_uses_ntrans(nufft_type, dtype):
     if not wf.backend_info().get("cuda"):
         pytest.skip("CUDA backend not built")
     device = _device()
@@ -117,21 +117,24 @@ def test_shared_points_batch_uses_ntrans(nufft_type):
     modes = (5, 4)
     batch = 4
     n_j = 11
+    pdtype = np.float64 if dtype is np.complex128 else np.float32
     if nufft_type == 1:
         source = rng.normal(size=(batch, n_j)) + 1j * rng.normal(size=(batch, n_j))
     else:
         source = rng.normal(size=(batch,) + modes) + 1j * rng.normal(size=(batch,) + modes)
-    points = [rng.uniform(0.0, 2.0 * np.pi, size=n_j) for _ in range(2)]
-    src = _complex_array(source, np.complex128, device)
-    pts = [_real_array(p, np.float64, device) for p in points]
+    points = [rng.uniform(0.0, 2.0 * np.pi, size=n_j).astype(pdtype) for _ in range(2)]
+    src = _complex_array(source.astype(dtype), dtype, device)
+    pts = [_real_array(p, pdtype, device) for p in points]
+    eps = 1e-10 if dtype is np.complex128 else 1e-5
     if nufft_type == 1:
-        got = wf.nufft1(modes, src, *pts, iflag=1, eps=1e-10)
+        got = wf.nufft1(modes, src, *pts, iflag=1, eps=eps)
         expected = _reference.nufft1(modes, source, *points, iflag=1)
     else:
-        got = wf.nufft2(src, *pts, iflag=-1, eps=1e-10)
+        got = wf.nufft2(src, *pts, iflag=-1, eps=eps)
         expected = _reference.nufft2(source, *points, iflag=-1)
+    rtol, atol = _tol(dtype, nufft_type)
     assert got.shape == expected.shape
-    assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-8)
+    assert np.allclose(_complex_numpy(got), expected, rtol=rtol, atol=atol)
     assert any(
         plan.type == nufft_type and plan.ntrans == batch
         for plan in _backend._PLANS.values()
