@@ -98,11 +98,11 @@ no 3D, no broadcast batching yet.
 `tests/test_phase1.py` covers 1D/2D double, single precision, `iflag=+1`,
 `modeord=1`, CPU fallback, plan reuse with changed points, 1000 repeated
 calls, shape/dtype/device validation, and mixed-device rejection. The CUDA
-test run is 24 passed. The CUDA backend agrees with the direct-DFT oracle at `eps=1e-10` (double) and
-`eps=1e-5` (single). A manual cross-check against `jax-finufft` 1.3.1
-(CPU and CUDA) on the same 2D inputs agrees with the same oracle. The 2D
-point axes and `n_modes` are reversed before the native call because
-cuFINUFFT uses Fortran order; see `docs/ref/finufft.md`. 
+test run is 26 passed. The CUDA backend agrees with the direct-DFT oracle at
+`eps=1e-10` (double) and `eps=1e-5` (single). A manual cross-check against
+`jax-finufft` 1.3.1 (CPU and CUDA) on the same 2D inputs agrees with the same
+oracle. The 2D point axes and `n_modes` are reversed before the native call
+because cuFINUFFT uses Fortran order; see `docs/ref/finufft.md`.
 
 ---
 
@@ -276,7 +276,7 @@ letting `wp.Tape` silently skip the external call.
 - Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
   `finufft_version=2.6.0`, `cuda=False`
 - Python tests: source checkout `python -m pytest -q tests` → 11 passed,
-  1 skipped (no warp); CUDA environment → 24 passed
+  1 skipped (no warp); CUDA environment → 26 passed
 
 This round verifies the build plumbing and backend discovery. The
 `nufft1/2/3` numerical path is still Phase 1 work.
