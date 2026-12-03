@@ -91,7 +91,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 104 passed。CUDA
+以及混合设备拒绝；phase 1 测试文件为 16 passed，全套为 120 passed。CUDA
 后端与直接 DFT oracle 在 double `eps=1e-10`、single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
@@ -124,7 +124,7 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 `tests/test_phase2.py` 覆盖 3 类型 × 3 维度 × 单双精度 × 有/无 batch 的完整
 矩阵、共享点 `ntrans` batch、source/point 混合广播、`NestedOpts`、标量
 `output_shape`、空数组、非连续数组拒绝和 CPU fallback。CUDA 环境全套测试为
-104 passed。广播规则采用直觉定义：
+120 passed。广播规则采用直觉定义：
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`；当 source/output/target 的块连续时，单例点轴会放进
 `ntrans`，否则 Python 层按 transform block 循环。`tests/compare_jax_finufft.py`
@@ -162,7 +162,7 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 
 `tests/test_phase3.py` 覆盖零拷贝路径（把 native 转换 monkeypatch 成失败）、
 调用期间不出现 `wp.synchronize()`、warmup 后的 CUDA graph capture、双设备
-plan cache 和并发 cache 插入。CUDA 全套测试为 104 passed。
+plan cache 和并发 cache 插入。CUDA 全套测试为 120 passed。
 
 `benchmarks/bench_nufft.py` 和 `benchmarks/README.md` 记录可复现的
 K/Q/ntrans/eps 扫描。在测试 GPU（RTX PRO 6000 Blackwell，CUDA 12.9，
@@ -195,7 +195,7 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 
 `tests/test_phase4.py` 覆盖 type 1/2/3 在 1D/2D/3D 下的 JVP 有限差分、
 同矩阵的 VJP source-coefficient adjoint 恒等式，以及 `wp.Tape` 记录检查
-（`nufft2` 周围记录到的 Warp launch 数为 0）。CUDA 全套测试为 104 passed。
+（`nufft2` 周围记录到的 Warp launch 数为 0）。CUDA 全套测试为 120 passed。
 `tests/compare_jax_finufft_ad.py` 与 jax-finufft 1.3.1 对拍 JVP，最坏绝对
 误差 `8.2e-14`。
 
@@ -208,25 +208,38 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
 
 ## Phase 5 — 打包、CPU fallback、生态
 
-- [ ] `libcufinufft` 的构建/分发策略
+- [x] `libcufinufft` 的构建/分发策略
       - 子模块静态链接（当前）
       - 或独立 shared library + wheel 内打包
-- [ ] CUDA 12.x / 13.x 的 wheel 变体
-- [ ] `pip install -e .` / `pip wheel` 的 CI
-- [ ] CPU 后端矩阵
+- [~] CUDA 12.x / 13.x 的 wheel 变体
+      - CUDA 12 构建脚本和 wheel 已覆盖
+      - CUDA 13 尚未测试
+- [x] `pip install -e .` / `pip wheel` 的 CI
+- [x] CPU 后端矩阵
       - 可选 FINUFFT CPU 构建（`WARP_FINUFFT_USE_CPU=ON`），依赖 FFTW3 或
         DUCC0
       - 零额外依赖的直接 DFT fallback
       - 按实测 `KQ` 阈值做运行时分派
-- [ ] 分离 CUDA 与 CPU wheel 变体，不把 FFTW 强加给 CUDA 用户
-- [ ] `warpdesc` / DESC 的接入示例
-- [ ] 最小使用文档：从 `jax_finufft` 迁移的 diff
-- [ ] 版本兼容矩阵（Warp、CUDA、FINUFFT）
+- [x] 分离 CUDA 与 CPU wheel 变体，不把 FFTW 强加给 CUDA 用户
+- [x] `warpdesc` / DESC 的接入示例
+- [x] 最小使用文档：从 `jax_finufft` 迁移的 diff
+- [x] 版本兼容矩阵（Warp、CUDA、FINUFFT）
 
 **验收**
 
 - 干净环境按 README 可以构建并运行最小示例。
 - CPU 环境给出明确错误或 fallback，不出现“导入成功但调用崩溃”。
+
+**验证记录**
+
+`tests/test_phase5.py` 覆盖 type 1/2/3 在 1D/2D/3D 的 CPU FINUFFT、CPU plan
+缓存复用、强制 direct-DFT fallback 和后端发现。CUDA 全套测试为 120 passed。
+CPU-only CI 工作流用 FFTW3 构建并运行同一套测试；CUDA 13 不在已验证矩阵内。
+
+新增文档和脚本：`docs/INSTALL.md`、`docs/MIGRATION.md`、
+`docs/COMPATIBILITY.md`（含 zh-CN）、`scripts/build_{cpu,cuda}_wheel.sh`、
+`examples/basic_{cpu,cuda}.py`、`examples/warpdesc_nufft2.py` 和
+`.github/workflows/ci.yml`。
 
 ---
 
@@ -295,8 +308,8 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
   `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
-- Python 测试：源码环境 `python -m pytest -q tests` → 10 passed、
-  4 skipped（无 warp）；CUDA 环境 → 104 passed
+- Python 测试：源码环境 `python -m pytest -q tests` → 13 passed、
+  5 skipped（无 warp）；CUDA 环境 → 120 passed
 
 注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。

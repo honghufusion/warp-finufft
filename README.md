@@ -10,13 +10,14 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 4 (0.0.1.dev0).**
+> **Status: Phase 5 (0.0.1.dev0).**
 > The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
-> submodule, optional CPU backend, type-1/2/3 value path for 1D/2D/3D,
-> single precision, broadcasting, batching, zero-copy pointer dispatch,
-> per-device/stream plan caching, CUDA graph capture, and reproducible
-> benchmarks are implemented. Phase 4 adds explicit JVP/VJP rules for source
-> coefficients and point JVPs; see [`docs/TASKS.md`](docs/TASKS.md).
+> submodule, type-1/2/3 value path for 1D/2D/3D, single precision,
+> broadcasting, batching, zero-copy pointer dispatch, per-device/stream plan
+> caching, CUDA graph capture, explicit JVP/VJP, and reproducible benchmarks
+> are implemented. Phase 5 adds the optional FINUFFT CPU backend, CPU/GPU
+> wheel scripts, CI, examples, migration notes, and a compatibility matrix;
+> see [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 
@@ -95,7 +96,8 @@ warp-finufft-v0.0.1-dev.git/
 ├── pyproject.toml          # scikit-build-core project
 ├── csrc/
 │   ├── bindings.cpp        # nanobind module
-│   ├── plan.*              # typed Plan: type 1/2/3, ntrans
+│   ├── plan.*              # CUDA Plan: type 1/2/3, ntrans
+│   ├── cpu_plan.*          # FINUFFT CPU Plan
 │   └── cufinufft_wrapper.* # typed makeplan/setpts/execute/destroy helpers
 ├── src/warp_finufft/
 │   ├── __init__.py
@@ -110,10 +112,23 @@ warp-finufft-v0.0.1-dev.git/
 ├── benchmarks/
 │   ├── README.md
 │   └── bench_nufft.py
+├── examples/
+│   ├── basic_cpu.py
+│   ├── basic_cuda.py
+│   └── warpdesc_nufft2.py
+├── scripts/
+│   ├── build_cpu_wheel.sh
+│   └── build_cuda_wheel.sh
 ├── docs/
 │   ├── README.md
 │   ├── DESIGN.md
 │   ├── DESIGN.zh-CN.md
+│   ├── INSTALL.md
+│   ├── INSTALL.zh-CN.md
+│   ├── MIGRATION.md
+│   ├── MIGRATION.zh-CN.md
+│   ├── COMPATIBILITY.md
+│   ├── COMPATIBILITY.zh-CN.md
 │   ├── TASKS.md
 │   ├── TASKS.zh-CN.md
 │   ├── UPSTREAM.md
@@ -125,6 +140,21 @@ warp-finufft-v0.0.1-dev.git/
 │       ├── jax-finufft.md
 │       └── jax-finufft.zh-CN.md
 └── vendor/finufft/         # git submodule, pinned to v2.6.0
+```
+
+## Install
+
+See [`docs/INSTALL.md`](docs/INSTALL.md) for the CUDA wheel, optional CPU
+FINUFFT wheel, and direct-DFT fallback.  The short version:
+
+```bash
+# CUDA (default)
+pip install -e '.[test]'
+
+# CPU with FINUFFT
+pip install -e '.[test]' \
+  -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
 ```
 
 ## Build from source

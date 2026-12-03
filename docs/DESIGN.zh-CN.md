@@ -306,6 +306,23 @@ FINUFFT_STATIC_LINKING=ON
 生产 wheel 如果遇到符号/ABI 问题，可以切到 shared linking，再在
 `auditwheel` 阶段打包 `.so`。
 
+### 6.4 CPU 分派与打包
+
+`WARP_FINUFFT_USE_CPU=ON` 时 CPU 路径使用 `CpuPlan`，key 包含同样的
+shape/dtype/options 以及 CPU 专属选项（`nthreads`、`fftw`、`spread_*`）。
+如果 native CPU 后端缺失，同一套公开函数回退到 `_reference`。运行时选择：
+
+```text
+CUDA 数组 + CUDA 后端 -> cuFINUFFT
+CPU 数组 + CPU 后端   -> FINUFFT CPU
+其它                  -> direct-DFT fallback
+```
+
+CPU/CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW：
+`scripts/build_cuda_wheel.sh` 和 `scripts/build_cpu_wheel.sh`。CI 在 Linux
+上构建并测试 CPU/FINUFFT 路径；CUDA 13 暂不在测试矩阵。详见
+`docs/INSTALL.md` 和 `docs/COMPATIBILITY.md`。
+
 ---
 
 ## 7. 与 warpdesc 的接入点

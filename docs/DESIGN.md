@@ -331,6 +331,24 @@ practical choice is by measured `KQ` size.
 If a production wheel hits symbol/ABI issues, switch to shared linking and
 bundle the resulting `.so` during `auditwheel`.
 
+### 6.4 CPU dispatch and packaging
+
+The CPU path uses `CpuPlan` when `WARP_FINUFFT_USE_CPU=ON`, keyed by the same
+shape/dtype/options plus the CPU-specific options (`nthreads`, `fftw`,
+`spread_*`).  If the native CPU backend is absent, the same public functions
+fall back to `_reference`.  The runtime choice is:
+
+```text
+CUDA array + CUDA backend -> cuFINUFFT
+CPU array + CPU backend   -> FINUFFT CPU
+otherwise                 -> direct-DFT fallback
+```
+
+Wheel variants are separate so CUDA users do not inherit FFTW:
+`scripts/build_cuda_wheel.sh` and `scripts/build_cpu_wheel.sh`.  The CI
+workflow builds and tests the CPU/FINUFFT path on Linux; CUDA 13 is not in the
+tested matrix yet.  See `docs/INSTALL.md` and `docs/COMPATIBILITY.md`.
+
 ---
 
 ## 7. Integration with warpdesc
