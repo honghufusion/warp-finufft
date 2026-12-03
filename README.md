@@ -10,12 +10,11 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: pre-alpha scaffold (0.0.1.dev0).**
-> The repository, build system, API surface, and vendored FINUFFT 2.6.0
-> submodule are in place.  The numerical binding is being implemented in the
-> phases described in [`docs/TASKS.md`](docs/TASKS.md).  Until phase 1 lands,
-> the public functions validate their arguments and raise
-> `NotImplementedError`.
+> **Status: Phase 1 (0.0.1.dev0).**
+> The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
+> submodule, optional CPU backend, and the type-2 value path for unbatched
+> 1D/2D transforms are implemented. Type-1/type-3, batching, and autodiff
+> remain in later phases; see [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 
@@ -41,7 +40,7 @@ An optional FINUFFT CPU backend can be enabled at build time; when it is not
 built, the CPU path falls back to a direct DFT that has no external
 dependencies.
 
-## Planned API
+## API
 
 The signatures mirror `jax_finufft.ops`:
 
@@ -58,12 +57,13 @@ import numpy as np
 import warp as wp
 import warp_finufft as wf
 
-# One-sided complex coefficients, shape (n_k,), as interleaved doubles.
-f = wp.array(np.zeros(n_k, dtype=np.complex128).view(np.float64),
+# Complex coefficients as interleaved (real, imag) doubles.
+coeff = np.asarray(coeff, dtype=np.complex128)
+f = wp.array(np.stack((coeff.real, coeff.imag), axis=-1),
              dtype=wp.vec2d)
 x = wp.array(points, dtype=wp.float64)
 
-c = wf.nufft2(f, x, eps=1e-9)   # planned phase 1
+c = wf.nufft2(f, x, eps=1e-9)
 ```
 
 `Opts` mirrors the `jax-finufft` option set (`modeord`, `upsampfac`,
@@ -94,7 +94,13 @@ warp-finufft-v0.0.1-dev.git/
 │   ├── TASKS.md
 │   ├── TASKS.zh-CN.md
 │   ├── UPSTREAM.md
-│   └── UPSTREAM.zh-CN.md
+│   ├── UPSTREAM.zh-CN.md
+│   └── ref/
+│       ├── README.md
+│       ├── finufft.md
+│       ├── finufft.zh-CN.md
+│       ├── jax-finufft.md
+│       └── jax-finufft.zh-CN.md
 └── vendor/finufft/         # git submodule, pinned to v2.6.0
 ```
 

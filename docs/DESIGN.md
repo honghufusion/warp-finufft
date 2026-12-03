@@ -204,6 +204,13 @@ Phase 2 adds leading batch dimensions following `jax_finufft.shapes`.
 frequencies). cuFINUFFT uses the same convention in
 `cufinufft_opts.modeord`. Phase 1 must pin this with a small 1D example.
 
+### 4.4 Fortran order
+
+cuFINUFFT treats the mode array as Fortran-order (first dimension fastest).
+For 2D, the Python layer reverses both the point arrays and `n_modes` before
+calling the native plan; the source array itself is not transposed. This
+matches jax-finufft's `lowering.py` and is covered by the 2D parity tests.
+
 ---
 
 ## 5. Testing strategy

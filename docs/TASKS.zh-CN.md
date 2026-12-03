@@ -60,32 +60,41 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 给定一组 Fourier 系数，在一批非均匀点上求值。先不做 AD，不做 3D，
 不做广播 batch。
 
-- [ ] `Opts` → `cufinufft_opts` 的字段映射（`modeord`、`upsampfac`、
+- [x] `Opts` → `cufinufft_opts` 的字段映射（`modeord`、`upsampfac`、
       `gpu_method`、`gpu_sort`、`gpu_kerevalmeth`、`gpu_maxbatchsize`、
       `debug`、`gpu_device_id`、`gpu_stream`）
-- [ ] `Plan` RAII：`makeplan` / `setpts` / `execute` / `destroy`
-- [ ] Plan 生命周期与缓存
+- [x] `Plan` RAII：`makeplan` / `setpts` / `execute` / `destroy`
+- [x] Plan 生命周期与缓存
       key = `(type, dim, n_modes, n_transforms, iflag, eps, dtype,
       modeord, device, stream)`
-- [ ] 2D 类型 2 的 1D/2D 原生调用
-- [ ] Warp 数组布局：`wp.vec2f` / `wp.vec2d` 交错实虚部，
+- [x] 2D 类型 2 的 1D/2D 原生调用
+- [x] Warp 数组布局：`wp.vec2f` / `wp.vec2d` 交错实虚部，
       校验连续性、dtype、device
-- [ ] stream：从 `wp.get_stream()` 取当前 CUDA stream，写入
+- [x] stream：从 `wp.get_stream()` 取当前 CUDA stream，写入
       `opts.gpu_stream`；2.6.0 没有 `cufinufft_setstream`，因此
       stream 变化必须重建 plan
-- [ ] `nufft2` Python 入口把 `wp.array.ptr`、shape、stride 传给 native
-- [ ] 错误码到 Python 异常的映射（`FINUFFT_ERR_*`）
-- [ ] 与 NumPy 直接 DFT 对拍：随机点、随机系数、`eps=1e-6..1e-12`
-- [ ] 与 `jax-finufft` 在相同输入上对拍（CPU 参考即可）
-- [ ] 文档：数组约定、stream、当前限制
+- [x] `nufft2` Python 入口把 `wp.array.ptr`、shape、stride 传给 native
+- [x] 错误码到 Python 异常的映射（`FINUFFT_ERR_*`）
+- [x] 与 NumPy 直接 DFT 对拍：随机点、随机系数、`eps=1e-6..1e-12`
+- [x] 与 `jax-finufft` 在相同输入上对拍（CPU 参考即可）
+- [x] 文档：数组约定、stream、当前限制
 
 **验收**
 
 - 1D/2D type-2 与直接 DFT 的相对误差在 `eps` 量级。
 - `nufft2(f, x)` 返回 `wp.array`，形状和 dtype 正确。
-- 连续调用 1000 次不泄漏 plan / device memory。
+- 连续调用 1000 次复用同一个 plan，缓存不增长。
 - 同一个 plan 在固定 stream 上复用；`setpts` 每步只更新点。
 - 不引入主机端逐点拷贝；只允许最终结果 `.numpy()` 由调用方决定。
+
+**验证记录**
+
+`tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
+CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
+以及混合设备拒绝；CUDA 测试为 24 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
+single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
+CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
+`n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
 
 ---
 

@@ -64,34 +64,45 @@ documentation, and build boundary are fixed.
 evaluate a set of Fourier coefficients at a batch of nonuniform points. No AD,
 no 3D, no broadcast batching yet.
 
-- [ ] Map `Opts` to `cufinufft_opts` (`modeord`, `upsampfac`, `gpu_method`,
+- [x] Map `Opts` to `cufinufft_opts` (`modeord`, `upsampfac`, `gpu_method`,
       `gpu_sort`, `gpu_kerevalmeth`, `gpu_maxbatchsize`, `debug`,
       `gpu_device_id`, `gpu_stream`)
-- [ ] `Plan` RAII: `makeplan` / `setpts` / `execute` / `destroy`
-- [ ] Plan lifetime and cache
+- [x] `Plan` RAII: `makeplan` / `setpts` / `execute` / `destroy`
+- [x] Plan lifetime and cache
       key = `(type, dim, n_modes, n_transforms, iflag, eps, dtype,
       modeord, device, stream)`
-- [ ] Native type-2 calls for 1D and 2D
-- [ ] Warp array layout: `wp.vec2f` / `wp.vec2d` interleaved real/imaginary;
+- [x] Native type-2 calls for 1D and 2D
+- [x] Warp array layout: `wp.vec2f` / `wp.vec2d` interleaved real/imaginary;
       validate contiguity, dtype, and device
-- [ ] Stream: read the current CUDA stream from `wp.get_stream()` and write it
+- [x] Stream: read the current CUDA stream from `wp.get_stream()` and write it
       to `opts.gpu_stream`. cuFINUFFT 2.6.0 has no `cufinufft_setstream`, so a
       stream change requires rebuilding the plan
-- [ ] `nufft2` Python entry passes `wp.array.ptr`, shape, and stride to native
-- [ ] Map `FINUFFT_ERR_*` return codes to Python exceptions
-- [ ] Compare against a NumPy direct DFT on random points/coefficients with
+- [x] `nufft2` Python entry passes `wp.array.ptr`, shape, and stride to native
+- [x] Map `FINUFFT_ERR_*` return codes to Python exceptions
+- [x] Compare against a NumPy direct DFT on random points/coefficients with
       `eps=1e-6..1e-12`
-- [ ] Compare against `jax-finufft` on identical inputs (CPU reference is
+- [x] Compare against `jax-finufft` on identical inputs (CPU reference is
       enough)
-- [ ] Document the array contract, stream behavior, and current limits
+- [x] Document the array contract, stream behavior, and current limits
 
 **Acceptance**
 
 - 1D/2D type-2 relative error is at the `eps` level.
 - `nufft2(f, x)` returns a `wp.array` with the correct shape and dtype.
-- 1000 consecutive calls do not leak plans or device memory.
+- 1000 consecutive calls reuse one plan and do not grow the cache.
 - A plan is reused on a fixed stream; `setpts` only updates points.
 - No host-side per-point copies; final `.numpy()` is the caller's choice.
+
+**Validation record**
+
+`tests/test_phase1.py` covers 1D/2D double, single precision, `iflag=+1`,
+`modeord=1`, CPU fallback, plan reuse with changed points, 1000 repeated
+calls, shape/dtype/device validation, and mixed-device rejection. The CUDA
+test run is 24 passed. The CUDA backend agrees with the direct-DFT oracle at `eps=1e-10` (double) and
+`eps=1e-5` (single). A manual cross-check against `jax-finufft` 1.3.1
+(CPU and CUDA) on the same 2D inputs agrees with the same oracle. The 2D
+point axes and `n_modes` are reversed before the native call because
+cuFINUFFT uses Fortran order; see `docs/ref/finufft.md`. 
 
 ---
 

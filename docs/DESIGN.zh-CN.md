@@ -191,6 +191,12 @@ phase 2 再按 `jax_finufft.shapes` 的规则处理 leading batch 维。
 cuFINUFFT 的 `cufinufft_opts.modeord` 使用同样的约定。phase 1 必须用
 1D 小例子固定这个行为。
 
+### 4.4 Fortran 顺序
+
+cuFINUFFT 把模式数组当作 Fortran 顺序（第一维最快）。2D 时 Python 层在调用
+native plan 前会同时反转点数组和 `n_modes`，源数组本身不转置。这与
+jax-finufft 的 `lowering.py` 一致，并由 2D parity 测试覆盖。
+
 ---
 
 ## 5. 测试策略
