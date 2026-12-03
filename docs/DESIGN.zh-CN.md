@@ -1,0 +1,290 @@
+# warp-finufft 设计说明
+
+English version: [`DESIGN.md`](DESIGN.md).
+
+## 1. 定位
+
+`warp-finufft` 是 **cuFINUFFT 的 Warp 绑定**，不是 NUFFT 算法的重写。
+
+```text
+用户代码
+  └── warp_finufft.nufft1/2/3          Python API，签名对齐 jax-finufft
+        └── warp_finufft._backend      native / fallback 分派
+              └── _warp_finufft        nanobind C++ 扩展
+                    └── cufinufft      FINUFFT 2.6.0 的 CUDA 后端
+                          ├── spread / interp CUDA kernels
+                          └── cuFFT（oversampled FFT）
+```
+
+设计原则：
+
+1. **算法不重写**。spreading、deconvolution、type-3 都交给 cuFINUFFT。
+2. **接口对齐 jax-finufft**。函数名、参数顺序、默认值、`Opts` 字段尽量一致。
+3. **CUDA 优先**。第一版只绑定 cuFINUFFT；CPU 用直接 DFT fallback。
+4. **不隐藏生命周期**。plan、stream、device 的所有权在文档中写清楚。
+5. **先 value path，后 AD**。`wp.Tape` 无法自动穿过外部调用，不做“看起来可微”的假象。
+
+---
+
+## 2. 公开 API
+
+`jax_finufft` 1.3.1 的公开函数只有三个：
+
+```python
+nufft1(output_shape, source, *points, iflag=1,  eps=1e-6, opts=None)
+nufft2(source, *points,               iflag=-1, eps=1e-6, opts=None)
+nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
+```
+
+对应的数学定义（与 jax-finufft 一致）：
+
+| 类型 | 输入 | 输出 |
+|---|---|---|
+| type-1 | 非均匀点 `x_j`、系数 `c_j` | 均匀模式 `f_k = Σ_j c_j exp(iflag·i·k·x_j)` |
+| type-2 | 均匀模式 `f_k`、非均匀点 `x_j` | 点值 `c_j = Σ_k f_k exp(iflag·i·k·x_j)` |
+| type-3 | 源点 `x_j`、系数 `c_j`、目标频率 `s_k` | `f_k = Σ_j c_j exp(iflag·i·s_k·x_j)` |
+
+### 2.1 与 jax-finufft 的差异
+
+| 项目 | jax-finufft | warp-finufft |
+|---|---|---|
+| 数组 | `jax.Array` | `wp.array` |
+| 复数 | `complex64/128` | `wp.vec2f/vec2d`（实部/虚部交错） |
+| 执行 | JAX primitive / JIT | Python 入口 + CUDA launch |
+| batch | `shapes.py` 广播后压平 | phase 2 实现同样的压平规则 |
+| AD | `custom_jvp` + transpose | phase 4；先只做 value path |
+| stream | XLA platform stream | `wp.get_stream()` |
+| CPU | FINUFFT CPU | 直接 DFT fallback（phase 5） |
+
+`wp.vec2d` 的内存布局是 `(real, imag)` 交错，和 `cuDoubleComplex` 一致，
+所以 native 层可以直接把 `wp.array.ptr` 交给 cuFINUFFT，不需要拷贝。
+
+### 2.2 `Opts`
+
+`warp_finufft.options.Opts` 保留 jax-finufft 的字段名和默认值；CUDA 后端
+只读取以下字段：
+
+```text
+modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+gpu_maxbatchsize, gpu_debug, gpu_device_id, gpu_stream
+```
+
+CPU-only 字段（`nthreads`、`fftw`、`spread_*`）保留是为了接口兼容，
+CUDA 路径忽略。
+
+---
+
+## 3. native 层设计
+
+### 3.1 文件
+
+```text
+csrc/
+├── bindings.cpp             nanobind 模块：backend_info + 后续 nufft 入口
+├── cufinufft_wrapper.h      typed plan 模板声明
+└── cufinufft_wrapper.cc     makeplan/setpts/execute/destroy 的模板实现
+```
+
+`cufinufft_wrapper` 参考 `jax-finufft` 的同名文件，做两件事：
+
+1. 用模板把 `float` / `double` 分派到 `cufinufftf_*` / `cufinufft_*`。
+2. 把 `std::complex<T>*` 重新解释为 `cuFloatComplex*` / `cuDoubleComplex*`。
+
+### 3.2 plan 生命周期
+
+```text
+PlanCache.get(key)
+  ├── 命中：plan.setpts(points)
+  └── 未命中：
+        makeplan(type, dim, n_modes, iflag, ntrans, eps, opts)
+        setpts(points)
+  execute(plan, source, out)
+```
+
+`PlanCache` key 必须包含：
+
+```text
+(type, dim, n_modes, n_transforms, iflag, eps, dtype,
+ modeord, device_id, stream)
+```
+
+原因：
+
+- `n_modes` / `eps` / `iflag` / `modeord` 在 `makeplan` 时固定。
+- cuFINUFFT 2.6.0 的 `gpu_stream` 只在 `makeplan` 的 `opts` 里生效，
+  没有 `cufinufft_setstream`。
+- `gpu_device_id` 决定 plan 所属设备。
+
+### 3.3 `setpts` 与移动点
+
+bounce integral 的查询点每次迭代都会变，但 `n_modes`、`eps`、`dtype`
+不变。因此：
+
+- plan 按 `(shape, eps, ...)` 缓存；
+- 每次调用只 `setpts` + `execute`；
+- `setpts` 内部可能排序/分配，性能要单独 benchmark；
+- 不要把 `makeplan` 放进每次调用的热路径。
+
+### 3.4 stream 与 CUDA graph
+
+Warp 侧：
+
+```python
+stream = wp.get_stream(device).cuda_stream
+opts.gpu_stream = stream
+```
+
+注意：
+
+- 如果调用方使用 `wp.ScopedStream` 切换到别的 stream，旧 plan 的
+  `gpu_stream` 不再匹配，必须重建或 cache key 加 stream。
+- `makeplan` 里可能有分配和 Thrust 调用，不建议放进 CUDA graph capture。
+- `setpts` / `execute` 是否可以 capture 需要 phase 3 实测。
+- 如果不可 capture，NUFFT 路径要显式退出 capture 区域，或者提供
+  non-graph fallback。
+
+### 3.5 错误处理
+
+cuFINUFFT 的 C API 返回 `FINUFFT_ERR_*` 整数。native 层必须：
+
+- 检查 `makeplan` / `setpts` / `execute` 返回值；
+- 转换为 `std::runtime_error` 或自定义异常；
+- 在异常路径上 `destroy` 已创建的 plan；
+- 不把半初始化的 plan 放进 cache。
+
+---
+
+## 4. 数组与 dtype 约定
+
+### 4.1 复数
+
+Warp 没有 scalar complex type。约定：
+
+| 精度 | 复数 dtype | 点坐标 dtype | cuFINUFFT |
+|---|---|---|---|
+| single | `wp.vec2f` | `wp.float32` | `cufinufftf_*` |
+| double | `wp.vec2d` | `wp.float64` | `cufinufft_*` |
+
+Python 入口检查：
+
+- `source.dtype` 是 `wp.vec2f` 或 `wp.vec2d`
+- 所有 `points[i].dtype` 与 source 精度一致
+- 数组在同一个 device
+- 连续内存（`wp.array` 默认连续；如果支持 slice，需要显式检查 stride）
+
+### 4.2 shape
+
+phase 1 只支持无 batch 的 1D/2D：
+
+```text
+type-2, 1D: source (n_k,),        points (n_j,),        out (n_j,)
+type-2, 2D: source (n_k1, n_k2),  points (n_j,), x2,    out (n_j,)
+```
+
+phase 2 再按 `jax_finufft.shapes` 的规则处理 leading batch 维。
+
+### 4.3 `modeord`
+
+`jax_finufft` 的默认 `modeord=0` 是 CMCL 风格（频率从 `-n//2` 到
+`(n-1)//2`），`modeord=1` 是 FFT 风格（0..n//2-1，然后负频率）。
+cuFINUFFT 的 `cufinufft_opts.modeord` 使用同样的约定。phase 1 必须用
+1D 小例子固定这个行为。
+
+---
+
+## 5. 测试策略
+
+### 5.1 参考实现
+
+`tests/reference_dft.py` 用 NumPy 直接求和：
+
+```python
+f_k = sum_j c_j * exp(1j * iflag * (k @ x_j))
+```
+
+它慢，但没有近似误差，是 cuFINUFFT 的 oracle。
+
+### 5.2 对拍层级
+
+1. `warp_finufft` vs NumPy 直接 DFT
+2. `warp_finufft` vs `jax_finufft`（相同输入、相同 `iflag/eps/modeord`）
+3. 单双精度互相对拍（容差按 dtype）
+4. 边界：`n_j=1`、`n_modes=1`、非整数点、负坐标、极端 `eps`
+
+### 5.3 性能测试
+
+单独放 `benchmarks/`，不混在单元测试里。记录：
+
+- `K`（模式数）、`Q`（点数）、`ntrans`
+- `eps`
+- plan cache 命中/未命中
+- `setpts` 和 `execute` 分开计时
+- 与 direct-sum、`jax_finufft` 的对比
+
+---
+
+## 6. 构建与依赖
+
+### 6.1 依赖
+
+- `warp-lang >= 1.17`
+- `numpy >= 1.24`
+- CUDA toolkit（12.x；CUDA 13 另行验证）
+- CMake ≥ 3.24
+- nanobind ≥ 2.9
+- scikit-build-core ≥ 0.11
+
+### 6.2 FINUFFT
+
+`vendor/finufft` 是 git submodule，固定到 v2.6.0：
+
+```bash
+git submodule update --init --recursive
+```
+
+`CMakeLists.txt` 当前设置：
+
+```cmake
+FINUFFT_USE_CPU=OFF
+FINUFFT_USE_CUDA=ON
+FINUFFT_STATIC_LINKING=ON
+```
+
+这样默认 wheel 只带 CUDA 后端，不引入 FFTW。CPU fallback 在 phase 5
+用直接 DFT 实现，不依赖 FINUFFT CPU。
+
+### 6.3 为什么用静态链接
+
+- 与 `jax-finufft` 的做法一致；
+- wheel 不需要额外安装 `libcufinufft.so`；
+- 代价是编译时间较长，且需要 `CMAKE_CUDA_SEPARABLE_COMPILATION=ON`。
+
+生产 wheel 如果遇到符号/ABI 问题，可以切到 shared linking，再在
+`auditwheel` 阶段打包 `.so`。
+
+---
+
+## 7. 与 warpdesc 的接入点
+
+DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
+`warpdesc.fourier` / `chebyshev.ifft_mmt` 的直接求和替代。
+
+`warp_finufft` 接入 warpdesc 时建议：
+
+1. 保持 `nufft2` 的输入输出形状与 `jax_finufft` 一致；
+2. 让 warpdesc 在 CPU 上走 direct-sum，在 CUDA 上走 `warp_finufft`；
+3. 用 benchmark 决定 `KQ` 阈值，不要默认把所有 bounce 求值换成 NUFFT；
+4. 梯度路径继续用 warpdesc 现有的稠密矩阵/解析导数，除非 phase 4 的
+   JVP/VJP 已经验证。
+
+---
+
+## 8. 未决问题
+
+- cuFINUFFT 2.6.0 的 `gpu_stream` 是否能在 plan 创建后安全切换？
+  当前结论：不能，cache key 必须包含 stream。
+- `setpts` 是否 CUDA-graph capture-safe？需要 phase 3 实测。
+- 3D double 的 shared-memory 限制是否需要在 `Opts` 层自动降级到
+  `gpu_method=1`？jax-finufft 在 `update_opts` 里做了这个处理。
+- `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 决定。
+- CPU fallback 是纯 NumPy 还是 Warp kernel？按性能目标再定。
