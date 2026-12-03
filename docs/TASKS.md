@@ -1,0 +1,259 @@
+# warp-finufft task plan
+
+> **Goal:** bind cuFINUFFT through Warp arrays and streams, and expose the
+> `jax-finufft` 1.3.1 public interface so an existing JAX caller can port by
+> changing the import and the array type.
+>
+> **Upstream baselines:**
+>
+> - `jax-finufft` **v1.3.1** (reference implementation for the public API and
+>   option layout)
+> - `finufft` **v2.6.0** (git submodule, commit
+>   `dba30cc661af060250d1720f79e7828f0489976a`)
+
+Chinese version: [`TASKS.zh-CN.md`](TASKS.zh-CN.md).
+
+Status markers: `[ ]` not started, `[~]` in progress, `[x]` done.
+
+## Test-first policy
+
+The target is well defined, so each phase starts with tests:
+
+1. Add or update the oracle/reference test for the behavior being built.
+2. Run it and confirm it fails for the right reason.
+3. Implement the smallest change that makes it pass.
+4. Add parity and performance checks before moving on.
+
+The direct-DFT oracle in `tests/reference_dft.py` is the first such test asset.
+`wp.Tape` and CUDA-graph behavior need explicit tests too, because they fail
+silently rather than numerically.
+
+---
+
+## Phase 0 — Repository, dependencies, build skeleton (this round)
+
+**Goal:** the repository configures and builds an importable `_warp_finufft`
+extension. Numerical entry points are still stubs, but the API, options,
+documentation, and build boundary are fixed.
+
+- [x] Create a standalone git repository `warp-finufft-v0.0.1-dev.git`
+- [x] Download and extract `jax-finufft` v1.3.1 as the reference
+- [x] Add the `vendor/finufft` submodule pinned to v2.6.0
+- [x] `pyproject.toml` (scikit-build-core + nanobind + warp-lang)
+- [x] `CMakeLists.txt` (FINUFFT subdirectory, CUDA, nanobind extension)
+- [x] `src/warp_finufft/` package skeleton: `ops`, `options`, `_backend`,
+      `shapes`
+- [x] `csrc/`: nanobind entry point + typed cuFINUFFT wrapper
+- [x] `docs/TASKS.md`, `docs/DESIGN.md`
+- [x] `README.md`, `LICENSE`, `NOTICE`, `.gitignore`
+
+**Acceptance**
+
+- `git submodule status` shows `vendor/finufft` at `v2.6.0`.
+- `python -c "import warp_finufft; print(warp_finufft.__version__)"` works.
+- After building, `warp_finufft.backend_info()` returns `native=True` and
+  reports the CUDA device count and cuFINUFFT version.
+- The signatures and defaults of `nufft1/2/3` match `jax_finufft.ops`.
+
+---
+
+## Phase 1 — Type-2 MVP (1D/2D, value path)
+
+**Goal:** cover the DESC use case first: `nufft1d2r` / `nufft2d2r`, i.e.
+evaluate a set of Fourier coefficients at a batch of nonuniform points. No AD,
+no 3D, no broadcast batching yet.
+
+- [ ] Map `Opts` to `cufinufft_opts` (`modeord`, `upsampfac`, `gpu_method`,
+      `gpu_sort`, `gpu_kerevalmeth`, `gpu_maxbatchsize`, `debug`,
+      `gpu_device_id`, `gpu_stream`)
+- [ ] `Plan` RAII: `makeplan` / `setpts` / `execute` / `destroy`
+- [ ] Plan lifetime and cache
+      key = `(type, dim, n_modes, n_transforms, iflag, eps, dtype,
+      modeord, device, stream)`
+- [ ] Native type-2 calls for 1D and 2D
+- [ ] Warp array layout: `wp.vec2f` / `wp.vec2d` interleaved real/imaginary;
+      validate contiguity, dtype, and device
+- [ ] Stream: read the current CUDA stream from `wp.get_stream()` and write it
+      to `opts.gpu_stream`. cuFINUFFT 2.6.0 has no `cufinufft_setstream`, so a
+      stream change requires rebuilding the plan
+- [ ] `nufft2` Python entry passes `wp.array.ptr`, shape, and stride to native
+- [ ] Map `FINUFFT_ERR_*` return codes to Python exceptions
+- [ ] Compare against a NumPy direct DFT on random points/coefficients with
+      `eps=1e-6..1e-12`
+- [ ] Compare against `jax-finufft` on identical inputs (CPU reference is
+      enough)
+- [ ] Document the array contract, stream behavior, and current limits
+
+**Acceptance**
+
+- 1D/2D type-2 relative error is at the `eps` level.
+- `nufft2(f, x)` returns a `wp.array` with the correct shape and dtype.
+- 1000 consecutive calls do not leak plans or device memory.
+- A plan is reused on a fixed stream; `setpts` only updates points.
+- No host-side per-point copies; final `.numpy()` is the caller's choice.
+
+---
+
+## Phase 2 — Full interface (type 1/2/3, 1D/2D/3D, batch)
+
+**Goal:** match `jax-finufft` behavior, including broadcasting and batching.
+
+- [ ] Type-1: `nufft1(output_shape, source, *points)`
+- [ ] Type-3: `nufft3(source, *points)` (source points + target frequencies)
+- [ ] All of 1D/2D/3D
+- [ ] `iflag`, `eps`, and `modeord` semantics match jax-finufft
+- [ ] `ntrans` batching: flatten broadcastable leading dimensions
+- [ ] Warp version of `shapes.broadcast_and_flatten_inputs`
+- [ ] `NestedOpts` / `unpack_opts` match jax-finufft
+- [ ] Single precision (`vec2f` + `float32` point coordinates)
+- [ ] Boundary cases: scalar, non-contiguous, empty arrays
+- [ ] Test matrix: 3 types × 3 dimensions × single/double × batch/no-batch
+
+**Acceptance**
+
+- Every combination matches the direct DFT.
+- Identical inputs match `jax-finufft` at the `eps` level.
+- Broadcasting rules are documented and tested, not accidental.
+
+---
+
+## Phase 3 — Warp integration, performance, CUDA graph
+
+**Goal:** make `warp_finufft` usable on the warpdesc/DESC hot path, not just
+in a one-off demo.
+
+- [ ] Zero-copy `wp.array`: use `.ptr` directly, no NumPy round-trip
+- [ ] Stream ordering with Warp kernels: no implicit synchronization around
+      the call
+- [ ] CUDA graph capture compatibility
+      - create plans outside capture
+      - determine whether `setpts` / `execute` are capturable
+      - define a non-graph fallback
+- [ ] Plan cache thread safety / multiple devices
+- [ ] Align `gpu_device_id` with `wp.get_device()`
+- [ ] Multi-GPU: one plan cache per device
+- [ ] Benchmark `K`, `Q`, `ntrans`, and `eps` sweeps
+- [ ] Crossover with direct-sum / `warpdesc.fourier`
+- [ ] End-to-end comparison with `jax-finufft`
+
+**Acceptance**
+
+- Reproducible benchmarks for typical bounce sizes (K ~ 1e2–1e3,
+  Q ~ 1e3–1e4).
+- No `makeplan` on every call.
+- No extra host-device synchronization; verified with Nsight or CUDA events.
+- Documented recommendation for direct-sum vs. cuFINUFFT thresholds.
+
+---
+
+## Phase 4 — Differentiability
+
+**Goal:** provide explicit JVP/VJP for callers that need gradients, instead of
+letting `wp.Tape` silently skip the external call.
+
+- [ ] Confirm that `wp.Tape` does not record `cufinufft_execute`; document it
+- [ ] Type-2 JVP with respect to coefficients and point coordinates
+- [ ] Type-2 VJP: transpose to type-1 (or type-3)
+- [ ] Type-1 / type-3 JVP/VJP as needed
+- [ ] Python wrapper in the style of `custom_jvp` / `custom_vjp`, or explicit
+      `jvp` / `vjp`
+- [ ] Finite-difference comparison
+- [ ] Compare JVP results with `jax_finufft`
+
+**Acceptance**
+
+- First derivatives agree with finite differences at `1e-5..1e-7` depending on
+  dtype.
+- Document whether the warpdesc bounce gradient path uses this or keeps the
+  dense-matrix path.
+
+---
+
+## Phase 5 — Packaging, CPU fallback, ecosystem
+
+- [ ] `libcufinufft` build/distribution strategy
+      - static link from the submodule (current)
+      - or a standalone shared library bundled in the wheel
+- [ ] Wheel variants for CUDA 12.x / 13.x
+- [ ] CI for `pip install -e .` / `pip wheel`
+- [ ] CPU fallback: direct DFT or a NumPy reference backend
+- [ ] Example integration with `warpdesc` / DESC
+- [ ] Minimal migration guide from `jax_finufft`
+- [ ] Compatibility matrix (Warp, CUDA, FINUFFT)
+
+**Acceptance**
+
+- A clean environment can build and run the minimal example from the README.
+- A CPU environment gets a clear error or a fallback, never an import that
+  crashes on the first call.
+
+---
+
+## Phase 6 — Hardening
+
+- [ ] Repeated `setpts` correctness with plan reuse
+- [ ] Large sizes / 3D shared-memory limits
+- [ ] Extreme `eps`, negative `iflag`, non-finite points
+- [ ] Multi-thread / multi-process / fork safety
+- [ ] Memory leaks and error-path cleanup
+- [ ] Compatibility checks against later FINUFFT 2.6.x releases
+
+---
+
+## Key risks
+
+1. **Stream is bound at plan creation**
+   In cuFINUFFT 2.6.0, `gpu_stream` is a `makeplan` option and there is no
+   `setstream`. A Warp `ScopedStream` or any stream switch invalidates a cached
+   plan; the cache key must include the stream, or the plan must be rebuilt.
+
+2. **CUDA graph capture**
+   `makeplan` / `setpts` may allocate, sort, or call Thrust. Do not create plans
+   inside a capture region; verify `setpts` / `execute` capture behavior before
+   including NUFFT in a graph.
+
+3. **Warp has no complex dtype**
+   Use interleaved `wp.vec2f` / `wp.vec2d`. Every Python entry must validate
+   dtype and contiguity so a real `float64` array is not mistaken for complex.
+
+4. **AD is not free**
+   `wp.Tape` cannot see an external CUDA call. Either implement the type-1 /
+   type-3 transpose explicitly or declare value-only support.
+
+5. **Broadcasting semantics**
+   `jax_finufft.shapes.py` relies on JAX `broadcast_shapes` and `moveaxis`.
+   Warp arrays have no equivalent, so phase 2 must implement shape flattening
+   explicitly and pin it with tests.
+
+6. **Packaging**
+   The `jax-finufft` conda package ships `libcufinufft.a`; a standalone
+   `warp-finufft` must build or distribute `libcufinufft` itself. The current
+   choice is static linking from the submodule; production wheels need a
+   separate distribution design.
+
+---
+
+## Out of scope for this round
+
+- Reimplementing the NUFFT algorithm in pure Warp (spreading / FFT /
+  deconvolution)
+- CPU FINUFFT bindings
+- JAX array interoperability (`wp.from_jax` / `to_jax`)
+- Full `jax_finufft` JVP/VJP
+- Modifying `warpdesc` / `optimize-warp`
+
+---
+
+## Phase 0 validation record (2026-12-03)
+
+- `git submodule status`:
+  `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
+- CMake configuration: CUDA 12.8, `FINUFFT_USE_CPU=OFF`,
+  `FINUFFT_USE_CUDA=ON`
+- Build: `_warp_finufft` linked against static `libcufinufft.a`
+- Smoke test: `backend_info()` returns `native=True`, `cuda=True`,
+  `cuda_device_count=8`, `cufinufft_version=2.6.0`
+- Python tests: `python -m pytest -q tests` → 10 passed
+
+This round only verifies that the project builds, imports, and discovers
+cuFINUFFT. The `nufft1/2/3` numerical path is still Phase 1 work.

@@ -1,0 +1,310 @@
+# warp-finufft design
+
+## 1. Scope
+
+`warp-finufft` is a **Warp binding for cuFINUFFT**, not a reimplementation of
+the NUFFT algorithm.
+
+```text
+user code
+  └── warp_finufft.nufft1/2/3          Python API, aligned with jax-finufft
+        └── warp_finufft._backend      native / fallback dispatch
+              └── _warp_finufft        nanobind C++ extension
+                    └── cufinufft      FINUFFT 2.6.0 CUDA backend
+                          ├── spread / interp CUDA kernels
+                          └── cuFFT (oversampled FFT)
+```
+
+Design principles:
+
+1. **Do not rewrite the algorithm.** Spreading, deconvolution, and type-3 stay
+   in cuFINUFFT.
+2. **Match jax-finufft.** Function names, argument order, defaults, and `Opts`
+   fields should stay as close as practical.
+3. **CUDA first.** The first release binds cuFINUFFT only; CPU uses a direct
+   DFT fallback.
+4. **Do not hide lifetime.** Plan, stream, and device ownership are documented.
+5. **Value path first, AD later.** `wp.Tape` cannot cross an external call;
+   avoid pretending it can.
+
+Chinese version: [`DESIGN.zh-CN.md`](DESIGN.zh-CN.md).
+
+---
+
+## 2. Public API
+
+`jax_finufft` 1.3.1 exposes exactly three public functions:
+
+```python
+nufft1(output_shape, source, *points, iflag=1,  eps=1e-6, opts=None)
+nufft2(source, *points,               iflag=-1, eps=1e-6, opts=None)
+nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
+```
+
+The mathematical definitions (same as jax-finufft):
+
+| Type | Inputs | Output |
+|---|---|---|
+| type-1 | nonuniform points `x_j`, coefficients `c_j` | uniform modes `f_k = Σ_j c_j exp(iflag·i·k·x_j)` |
+| type-2 | uniform modes `f_k`, nonuniform points `x_j` | point values `c_j = Σ_k f_k exp(iflag·i·k·x_j)` |
+| type-3 | source points `x_j`, coefficients `c_j`, target frequencies `s_k` | `f_k = Σ_j c_j exp(iflag·i·s_k·x_j)` |
+
+### 2.1 Differences from jax-finufft
+
+| Item | jax-finufft | warp-finufft |
+|---|---|---|
+| arrays | `jax.Array` | `wp.array` |
+| complex | `complex64/128` | `wp.vec2f/vec2d` (interleaved real/imag) |
+| execution | JAX primitive / JIT | Python entry + CUDA launch |
+| batch | flatten in `shapes.py` | same flattening rule in phase 2 |
+| AD | `custom_jvp` + transpose | phase 4; value path first |
+| stream | XLA platform stream | `wp.get_stream()` |
+| CPU | FINUFFT CPU | direct DFT fallback (phase 5) |
+
+`wp.vec2d` stores `(real, imag)` interleaved, matching `cuDoubleComplex`, so the
+native layer can pass `wp.array.ptr` directly to cuFINUFFT without a copy.
+
+### 2.2 `Opts`
+
+`warp_finufft.options.Opts` keeps the jax-finufft field names and defaults. The
+CUDA backend reads only:
+
+```text
+modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+gpu_maxbatchsize, gpu_debug, gpu_device_id, gpu_stream
+```
+
+CPU-only fields (`nthreads`, `fftw`, `spread_*`) are retained for interface
+compatibility and ignored on the CUDA path.
+
+Note: cuFINUFFT 2.6 reports a default `upsampfac` of 0 (auto), whereas
+jax-finufft's `Opts.gpu_upsampfac` default is 2.0. `warp-finufft` keeps the
+jax-finufft default for portability; the native plan receives 2.0 unless the
+caller overrides it.
+
+---
+
+## 3. Native layer
+
+### 3.1 Files
+
+```text
+csrc/
+├── bindings.cpp             nanobind module: backend_info, later nufft entry
+├── cufinufft_wrapper.h      typed plan template declarations
+└── cufinufft_wrapper.cc     makeplan/setpts/execute/destroy templates
+```
+
+`cufinufft_wrapper` follows the jax-finufft file of the same name. It does two
+things:
+
+1. Dispatch `float` / `double` to `cufinufftf_*` / `cufinufft_*`.
+2. Reinterpret `std::complex<T>*` as `cuFloatComplex*` / `cuDoubleComplex*`.
+
+### 3.2 Plan lifetime
+
+```text
+PlanCache.get(key)
+  ├── hit:  plan.setpts(points)
+  └── miss:
+        makeplan(type, dim, n_modes, iflag, ntrans, eps, opts)
+        setpts(points)
+  execute(plan, source, out)
+```
+
+The cache key must include:
+
+```text
+(type, dim, n_modes, n_transforms, iflag, eps, dtype,
+ modeord, device_id, stream)
+```
+
+Reasons:
+
+- `n_modes`, `eps`, `iflag`, and `modeord` are fixed at `makeplan`.
+- In cuFINUFFT 2.6.0, `gpu_stream` is read from `opts` only at `makeplan`;
+  there is no `cufinufft_setstream`.
+- `gpu_device_id` also fixes the plan's device.
+
+### 3.3 `setpts` and moving points
+
+Bounce-integral query points change every iteration, but `n_modes`, `eps`, and
+`dtype` do not. Therefore:
+
+- cache plans by `(shape, eps, ...)`;
+- call only `setpts` + `execute` per iteration;
+- benchmark `setpts` separately, since it may sort/allocate internally;
+- never put `makeplan` on the per-call hot path.
+
+### 3.4 Stream and CUDA graph
+
+Warp side:
+
+```python
+stream = wp.get_stream(device).cuda_stream
+opts.gpu_stream = stream
+```
+
+Notes:
+
+- If the caller uses `wp.ScopedStream` or switches streams, an old plan's
+  `gpu_stream` no longer matches. Rebuild the plan or include the stream in the
+  cache key.
+- `makeplan` may allocate and call Thrust; do not put it inside CUDA graph
+  capture.
+- Whether `setpts` / `execute` are capturable must be measured in phase 3.
+- If they are not capturable, the NUFFT path must leave the capture region or
+  provide a non-graph fallback.
+
+### 3.5 Error handling
+
+The cuFINUFFT C API returns `FINUFFT_ERR_*` integers. The native layer must:
+
+- check `makeplan` / `setpts` / `execute` return values;
+- translate them to `std::runtime_error` or a custom exception;
+- `destroy` any plan created on the failing path;
+- never place a half-initialized plan in the cache.
+
+---
+
+## 4. Array and dtype contract
+
+### 4.1 Complex values
+
+Warp has no scalar complex type. Contract:
+
+| Precision | Complex dtype | Point dtype | cuFINUFFT |
+|---|---|---|---|
+| single | `wp.vec2f` | `wp.float32` | `cufinufftf_*` |
+| double | `wp.vec2d` | `wp.float64` | `cufinufft_*` |
+
+Python entry points check:
+
+- `source.dtype` is `wp.vec2f` or `wp.vec2d`
+- every `points[i].dtype` matches the source precision
+- all arrays are on the same device
+- memory is contiguous (`wp.array` is contiguous by default; slices need an
+  explicit stride check)
+
+### 4.2 Shape
+
+Phase 1 supports unbatched 1D/2D only:
+
+```text
+type-2, 1D: source (n_k,),        points (n_j,),        out (n_j,)
+type-2, 2D: source (n_k1, n_k2),  points (n_j,), x2,    out (n_j,)
+```
+
+Phase 2 adds leading batch dimensions following `jax_finufft.shapes`.
+
+### 4.3 `modeord`
+
+`jax_finufft` defaults to `modeord=0` (CMCL order: `-n//2` through
+`(n-1)//2`) and supports `modeord=1` (FFT order: 0..n//2-1, then negative
+frequencies). cuFINUFFT uses the same convention in
+`cufinufft_opts.modeord`. Phase 1 must pin this with a small 1D example.
+
+---
+
+## 5. Testing strategy
+
+### 5.1 Reference implementation
+
+`tests/reference_dft.py` uses a NumPy direct sum:
+
+```python
+f_k = sum_j c_j * exp(1j * iflag * (k @ x_j))
+```
+
+It is slow but has no spreading approximation. It is the oracle for cuFINUFFT.
+
+### 5.2 Comparison layers
+
+1. `warp_finufft` vs. NumPy direct DFT
+2. `warp_finufft` vs. `jax_finufft` (same input, `iflag/eps/modeord`)
+3. single vs. double precision (tolerance by dtype)
+4. boundaries: `n_j=1`, `n_modes=1`, non-integer points, negative coordinates,
+   extreme `eps`
+
+### 5.3 Performance tests
+
+Keep them in `benchmarks/`, separate from unit tests. Record:
+
+- `K` (modes), `Q` (points), `ntrans`
+- `eps`
+- plan cache hit/miss
+- separate `setpts` and `execute` timings
+- comparison with direct-sum and `jax_finufft`
+
+---
+
+## 6. Build and dependencies
+
+### 6.1 Dependencies
+
+- `warp-lang >= 1.17`
+- `numpy >= 1.24`
+- CUDA toolkit (12.x; CUDA 13 to be verified)
+- CMake ≥ 3.24
+- nanobind ≥ 2.9
+- scikit-build-core ≥ 0.11
+
+### 6.2 FINUFFT
+
+`vendor/finufft` is a git submodule pinned to v2.6.0:
+
+```bash
+git submodule update --init --recursive
+```
+
+Current `CMakeLists.txt` configuration:
+
+```cmake
+FINUFFT_USE_CPU=OFF
+FINUFFT_USE_CUDA=ON
+FINUFFT_STATIC_LINKING=ON
+```
+
+The default wheel therefore carries only the CUDA backend and does not depend
+on FFTW. The CPU fallback in phase 5 is a direct DFT and does not use the
+FINUFFT CPU stack.
+
+### 6.3 Why static linking
+
+- It matches jax-finufft.
+- The wheel does not need a separate `libcufinufft.so`.
+- The cost is a longer build and the need for
+  `CMAKE_CUDA_SEPARABLE_COMPILATION=ON`.
+
+If a production wheel hits symbol/ABI issues, switch to shared linking and
+bundle the resulting `.so` during `auditwheel`.
+
+---
+
+## 7. Integration with warpdesc
+
+DESC currently uses `jax_finufft.nufft2` for type-2 evaluation. warpdesc
+currently replaces that with direct summation in `warpdesc.fourier` /
+`chebyshev.ifft_mmt`.
+
+When wiring `warp_finufft` into warpdesc:
+
+1. Keep `nufft2` input/output shapes identical to `jax_finufft`.
+2. Use direct-sum on CPU and `warp_finufft` on CUDA.
+3. Benchmark before replacing every bounce evaluation with NUFFT.
+4. Keep the gradient path on warpdesc's existing dense-matrix / analytic
+   derivatives until phase 4 JVP/VJP is validated.
+
+---
+
+## 8. Open questions
+
+- Can cuFINUFFT 2.6.0 switch `gpu_stream` after plan creation? Current answer:
+  no; the cache key must include the stream.
+- Is `setpts` CUDA-graph capture-safe? Measure in phase 3.
+- Should 3D double precision automatically fall back to `gpu_method=1` due to
+  shared-memory limits? jax-finufft does this in `update_opts`.
+- How should jax-finufft's `vmap`/batch rules be expressed with Warp arrays?
+  Decide in phase 2.
+- Is the CPU fallback pure NumPy or a Warp kernel? Decide from performance
+  targets.
