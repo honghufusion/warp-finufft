@@ -70,7 +70,7 @@ if(WARP_FINUFFT_USE_CUDA)
     list(APPEND _warp_finufft_sources csrc/cufinufft_wrapper.cc csrc/plan.cc)
 endif()
 if(WARP_FINUFFT_USE_CPU)
-    list(APPEND _warp_finufft_sources csrc/finufft_wrapper.cc)
+    list(APPEND _warp_finufft_sources csrc/finufft_wrapper.cc csrc/cpu_plan.cc)
 endif()
 
 nanobind_add_module(_warp_finufft ${_warp_finufft_sources})

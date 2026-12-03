@@ -29,6 +29,7 @@ else:
 # The key includes stream/device because cuFINUFFT binds both at makeplan.
 _PLANS: dict[tuple[Any, ...], Any] = {}
 _PLAN_LOCK = threading.RLock()
+_CPU_PLANS: dict[tuple[Any, ...], Any] = {}
 
 
 def native_available() -> bool:
@@ -240,27 +241,17 @@ def _can_use_ntrans(idx, out_view, i_in, nufft_type):
     return True
 
 
-def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, single):
-    wp = _warp()
-    out = wp.empty(
-        idx.expected_output_shape,
-        dtype=source.dtype,
-        device=source.device,
-    )
+def _output_n_modes(nufft_type, idx, source, dim):
+    if nufft_type == 1:
+        return idx.output_extra
+    if nufft_type == 2:
+        return tuple(int(n) for n in source.shape[-dim:])
+    return (idx.n_target,)
+
+
+def _execute_plan_loop(nufft_type, idx, source, points, targets, out, n_modes, get_plan):
     out_view = shapes.ArrayView.from_warp(out)
     dim = len(points)
-    if nufft_type == 1:
-        n_modes = idx.output_extra
-    elif nufft_type == 2:
-        n_modes = tuple(int(n) for n in source.shape[-dim:])
-    else:
-        n_modes = (idx.n_target,)
-
-    stream = wp.get_stream(source.device)
-    if stream is None:
-        raise RuntimeError("Warp did not return a CUDA stream for the device")
-    capturing = bool(stream.is_capturing)
-    stream_ptr = int(stream.cuda_stream) if stream.cuda_stream is not None else 0
 
     def setpts(plan, i_in, i_trans):
         pts = tuple(reversed([idx.point_ptr(d, i_in) for d in range(dim)]))
@@ -270,16 +261,18 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
             )
             n_k = idx.n_target
         else:
-            tgt = (0, 0, 0)[: max(0, 3 - dim)]
+            tgt = (0, 0, 0)
             n_k = 0
-        x = pts[0] if len(pts) > 0 else 0
-        y = pts[1] if len(pts) > 1 else 0
-        z = pts[2] if len(pts) > 2 else 0
-        s = tgt[0] if len(tgt) > 0 else 0
-        t = tgt[1] if len(tgt) > 1 else 0
-        u = tgt[2] if len(tgt) > 2 else 0
-        plan.setpts(int(x), int(y), int(z), int(idx.n_points), int(s), int(t),
-                    int(u), int(n_k))
+        plan.setpts(
+            int(pts[0] if len(pts) > 0 else 0),
+            int(pts[1] if len(pts) > 1 else 0),
+            int(pts[2] if len(pts) > 2 else 0),
+            int(idx.n_points),
+            int(tgt[0] if len(tgt) > 0 else 0),
+            int(tgt[1] if len(tgt) > 1 else 0),
+            int(tgt[2] if len(tgt) > 2 else 0),
+            int(n_k),
+        )
 
     def execute(plan, i_in, i_trans):
         src = idx.source_ptr(i_in, i_trans)
@@ -291,24 +284,115 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
 
     for i_in in range(idx.size_in):
         if _can_use_ntrans(idx, out_view, i_in, nufft_type):
-            plan = _get_plan(
-                nufft_type, dim, n_modes, idx.size_bcast, iflag, eps, single,
-                opts, source.device, stream_ptr,
-                allow_create=not capturing,
-            )
+            plan = get_plan(idx.size_bcast)
             setpts(plan, i_in, 0)
             execute(plan, i_in, 0)
             continue
         for i_trans in range(idx.size_bcast):
-            plan = _get_plan(
-                nufft_type, dim, n_modes, 1, iflag, eps, single,
-                opts, source.device, stream_ptr,
-                allow_create=not capturing,
-            )
+            plan = get_plan(1)
             setpts(plan, i_in, i_trans)
             execute(plan, i_in, i_trans)
     return out
 
+
+def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, single):
+    wp = _warp()
+    out = wp.empty(
+        idx.expected_output_shape, dtype=source.dtype, device=source.device
+    )
+    dim = len(points)
+    n_modes = _output_n_modes(nufft_type, idx, source, dim)
+    stream = wp.get_stream(source.device)
+    if stream is None:
+        raise RuntimeError("Warp did not return a CUDA stream for the device")
+    capturing = bool(stream.is_capturing)
+    stream_ptr = int(stream.cuda_stream) if stream.cuda_stream is not None else 0
+
+    def get_plan(ntrans):
+        return _get_plan(
+            nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts,
+            source.device, stream_ptr, allow_create=not capturing,
+        )
+
+    return _execute_plan_loop(
+        nufft_type, idx, source, points, targets, out, n_modes, get_plan
+    )
+
+
+def _cpu_plan_key(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts):
+    return (
+        int(nufft_type),
+        int(dim),
+        tuple(n_modes),
+        int(ntrans),
+        int(iflag),
+        float(eps),
+        bool(single),
+        int(opts.modeord),
+        float(opts.upsampfac),
+        int(opts.nthreads),
+        int(opts.fftw),
+        int(opts.spread_sort),
+        int(opts.spread_kerevalmeth),
+        int(opts.spread_kerpad),
+        int(opts.spread_thread),
+        int(opts.maxbatchsize),
+        int(opts.debug),
+    )
+
+
+def _get_cpu_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts):
+    key = _cpu_plan_key(
+        nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts
+    )
+    with _PLAN_LOCK:
+        plan = _CPU_PLANS.get(key)
+        if plan is not None:
+            return plan
+        if _native is None or not hasattr(_native, "CpuPlan"):
+            raise ImportError(
+                "FINUFFT CPU backend is not available in this build."
+            ) from _native_import_error
+        native_modes = tuple(n_modes) if nufft_type == 3 else tuple(reversed(n_modes))
+        plan = _native.CpuPlan(
+            int(nufft_type),
+            int(dim),
+            list(native_modes),
+            int(iflag),
+            int(ntrans),
+            float(eps),
+            bool(single),
+            int(opts.modeord),
+            float(opts.upsampfac),
+            int(opts.nthreads),
+            int(opts.fftw),
+            int(opts.spread_sort),
+            int(opts.spread_kerevalmeth),
+            int(opts.spread_kerpad),
+            int(opts.spread_thread),
+            int(opts.maxbatchsize),
+            int(opts.debug),
+        )
+        _CPU_PLANS[key] = plan
+        return plan
+
+
+def _run_cpu_native(nufft_type, idx, source, points, targets, iflag, eps, opts, single):
+    wp = _warp()
+    out = wp.empty(
+        idx.expected_output_shape, dtype=source.dtype, device=source.device
+    )
+    dim = len(points)
+    n_modes = _output_n_modes(nufft_type, idx, source, dim)
+
+    def get_plan(ntrans):
+        return _get_cpu_plan(
+            nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts
+        )
+
+    return _execute_plan_loop(
+        nufft_type, idx, source, points, targets, out, n_modes, get_plan
+    )
 
 def _dispatch(nufft_type, output_shape, source, points, targets, iflag, eps, opts):
     opts = opts or Opts()
@@ -326,12 +410,17 @@ def _dispatch(nufft_type, output_shape, source, points, targets, iflag, eps, opt
         return wp.zeros(
             idx.expected_output_shape, dtype=source.dtype, device=source.device
         )
-    if not backend_info().get("cuda") or not source.device.is_cuda:
-        return _run_reference(nufft_type, idx, source, points, targets, iflag, opts)
+    info = backend_info()
     single = source.dtype is _warp().vec2f
-    return _run_native(
-        nufft_type, idx, source, points, targets, iflag, eps, opts, single
-    )
+    if info.get("cuda") and source.device.is_cuda:
+        return _run_native(
+            nufft_type, idx, source, points, targets, iflag, eps, opts, single
+        )
+    if info.get("cpu") and source.device.is_cpu:
+        return _run_cpu_native(
+            nufft_type, idx, source, points, targets, iflag, eps, opts, single
+        )
+    return _run_reference(nufft_type, idx, source, points, targets, iflag, opts)
 
 
 def nufft1(output_shape, source, *points, iflag, eps, opts):

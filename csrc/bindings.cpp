@@ -19,6 +19,7 @@
 #endif
 
 #ifdef WARP_FINUFFT_HAVE_CPU
+#include "cpu_plan.h"
 #include "finufft_wrapper.h"
 #endif
 
@@ -55,6 +56,28 @@ NB_MODULE(_warp_finufft, m) {
       .def_prop_ro("type", &warp_finufft::Plan::type)
       .def_prop_ro("dim", &warp_finufft::Plan::dim)
       .def_prop_ro("ntrans", &warp_finufft::Plan::ntrans);
+#endif
+
+#ifdef WARP_FINUFFT_HAVE_CPU
+  nb::class_<warp_finufft::CpuPlan>(m, "CpuPlan")
+      .def(nb::init<int, int, const std::vector<int64_t>&, int, int, double,
+                    bool, int, double, int, int, int, int, int, int, int,
+                    int>(),
+           nb::arg("type"), nb::arg("dim"), nb::arg("n_modes"),
+           nb::arg("iflag"), nb::arg("ntrans"), nb::arg("eps"),
+           nb::arg("single"), nb::arg("modeord"), nb::arg("upsampfac"),
+           nb::arg("nthreads"), nb::arg("fftw"), nb::arg("spread_sort"),
+           nb::arg("spread_kerevalmeth"), nb::arg("spread_kerpad"),
+           nb::arg("spread_thread"), nb::arg("maxbatchsize"),
+           nb::arg("debug"))
+      .def("setpts", &warp_finufft::CpuPlan::setpts, nb::arg("x"),
+           nb::arg("y"), nb::arg("z"), nb::arg("n_j"), nb::arg("s"),
+           nb::arg("t"), nb::arg("u"), nb::arg("n_k"))
+      .def("execute", &warp_finufft::CpuPlan::execute, nb::arg("c"),
+           nb::arg("fk"))
+      .def_prop_ro("type", &warp_finufft::CpuPlan::type)
+      .def_prop_ro("dim", &warp_finufft::CpuPlan::dim)
+      .def_prop_ro("ntrans", &warp_finufft::CpuPlan::ntrans);
 #endif
 
   m.def("backend_info", []() {
