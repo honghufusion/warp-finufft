@@ -38,7 +38,6 @@ class ArrayView:
         if strides is None:
             # Contiguous fallback for exotic array-like objects.
             itemsize = int(array.dtype.itemsize)
-            strides = (0,) * max(len(array.shape) - 1, 0) + (itemsize,)
             strides = tuple(
                 itemsize * _prod(array.shape[i + 1 :])
                 for i in range(len(array.shape))
