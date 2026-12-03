@@ -229,6 +229,29 @@ def test_nested_opts_selects_type_options():
     assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-8)
 
 
+def test_type1_modeord_one_with_batch():
+    device = _device()
+    rng = np.random.default_rng(414)
+    modes = (5, 4)
+    batch = 2
+    n_j = 9
+    source = rng.normal(size=(batch, n_j)) + 1j * rng.normal(size=(batch, n_j))
+    points = [
+        rng.uniform(0, 2 * np.pi, size=(batch, n_j)) for _ in range(2)
+    ]
+    opts = wf.NestedOpts(type1=wf.Opts(modeord=1))
+    got = wf.nufft1(
+        modes,
+        _complex_array(source, np.complex128, device),
+        *[_real_array(p, np.float64, device) for p in points],
+        iflag=1,
+        eps=1e-10,
+        opts=opts,
+    )
+    expected = _reference.nufft1(modes, source, *points, iflag=1, modeord=1)
+    assert np.allclose(_complex_numpy(got), expected, rtol=1e-7, atol=1e-8)
+
+
 def test_nufft1_accepts_scalar_output_shape():
     device = _device()
     rng = np.random.default_rng(505)
