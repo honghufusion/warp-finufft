@@ -1,0 +1,15 @@
+warp-finufft
+Copyright 2026 warp-finufft contributors
+
+This product includes software developed at the Flatiron Institute:
+
+  - jax-finufft (https://github.com/flatironinstitute/jax-finufft),
+    Copyright 2021-2026 The Simons Foundation, Inc., Apache-2.0.
+    The binding layer in csrc/ and the Python option/interface layout are
+    derived from jax-finufft 1.3.1.
+
+  - FINUFFT / cuFINUFFT (https://github.com/flatironinstitute/finufft),
+    Copyright The Simons Foundation, Inc., Apache-2.0.
+    Included as the vendor/finufft git submodule.
+
+The full license texts are in LICENSE and in the vendored submodule.

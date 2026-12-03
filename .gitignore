@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.egg-info/
+.eggs/
+build/
+dist/
+wheelhouse/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# CMake / native
+build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+*.ninja
+*.o
+*.obj
+*.a
+*.lib
+
+# pixi
+.pixi/
+
+# local data and generated artefacts
+*.h5
+*.nc
+*.png
+!docs/figures/*.png
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
