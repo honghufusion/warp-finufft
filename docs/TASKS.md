@@ -254,8 +254,9 @@ point VJP is needed.
 
 `tests/test_phase5.py` covers CPU FINUFFT for type 1/2/3 in 1D/2D/3D, CPU plan
 cache reuse, the forced direct-DFT fallback, and backend discovery. The full
-CUDA suite is 120 passed. The CPU-only CI workflow builds with FFTW3 and runs
-the same tests; CUDA 13 remains outside the tested matrix.
+CUDA suite is 120 passed. A CPU-only extension run gives 83 passed and 33
+skipped (CUDA-only tests), and the CI workflow builds the same FFTW3 CPU
+path. CUDA 13 remains outside the tested matrix.
 
 Packaging/docs added: `docs/INSTALL.md`, `docs/MIGRATION.md`,
 `docs/COMPATIBILITY.md` (and zh-CN variants), `scripts/build_{cpu,cuda}_wheel.sh`,

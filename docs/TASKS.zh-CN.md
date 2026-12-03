@@ -233,8 +233,9 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
 **验证记录**
 
 `tests/test_phase5.py` 覆盖 type 1/2/3 在 1D/2D/3D 的 CPU FINUFFT、CPU plan
-缓存复用、强制 direct-DFT fallback 和后端发现。CUDA 全套测试为 120 passed。
-CPU-only CI 工作流用 FFTW3 构建并运行同一套测试；CUDA 13 不在已验证矩阵内。
+缓存复用、强制 direct-DFT fallback 和后端发现。CUDA 全套测试为 120 passed。CPU-only 扩展运行结果为 83 passed、33 skipped
+（仅 CUDA 测试跳过），CI 工作流构建同一条 FFTW3 CPU 路径。CUDA 13 不在已验证
+矩阵内。
 
 新增文档和脚本：`docs/INSTALL.md`、`docs/MIGRATION.md`、
 `docs/COMPATIBILITY.md`（含 zh-CN）、`scripts/build_{cpu,cuda}_wheel.sh`、
