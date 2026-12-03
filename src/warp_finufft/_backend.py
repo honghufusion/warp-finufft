@@ -11,6 +11,8 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
+import threading
+
 import numpy as np
 
 from . import _reference, shapes
@@ -26,6 +28,7 @@ else:
 
 # The key includes stream/device because cuFINUFFT binds both at makeplan.
 _PLANS: dict[tuple[Any, ...], Any] = {}
+_PLAN_LOCK = threading.RLock()
 
 
 def native_available() -> bool:
@@ -155,12 +158,33 @@ def _plan_key(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device
     )
 
 
-def _get_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device, stream):
+def _get_plan(
+    nufft_type,
+    dim,
+    n_modes,
+    ntrans,
+    iflag,
+    eps,
+    single,
+    opts,
+    device,
+    stream,
+    *,
+    allow_create=True,
+):
     key = _plan_key(
         nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device, stream
     )
-    plan = _PLANS.get(key)
-    if plan is None:
+    with _PLAN_LOCK:
+        plan = _PLANS.get(key)
+        if plan is not None:
+            return plan
+        if not allow_create:
+            raise RuntimeError(
+                "cuFINUFFT plan is not cached for this stream/shape. "
+                "Run one non-captured call before CUDA graph capture; "
+                "makeplan is not capture-safe."
+            )
         if _native is None:
             raise ImportError(
                 "The compiled warp_finufft extension is not available. "
@@ -186,7 +210,7 @@ def _get_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts, device
             int(stream),
         )
         _PLANS[key] = plan
-    return plan
+        return plan
 
 
 def _can_use_ntrans(idx, out_view, i_in, nufft_type):
@@ -235,6 +259,8 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
     stream = wp.get_stream(source.device)
     if stream is None:
         raise RuntimeError("Warp did not return a CUDA stream for the device")
+    capturing = bool(stream.is_capturing)
+    stream_ptr = int(stream.cuda_stream) if stream.cuda_stream is not None else 0
 
     def setpts(plan, i_in, i_trans):
         pts = tuple(reversed([idx.point_ptr(d, i_in) for d in range(dim)]))
@@ -267,7 +293,8 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
         if _can_use_ntrans(idx, out_view, i_in, nufft_type):
             plan = _get_plan(
                 nufft_type, dim, n_modes, idx.size_bcast, iflag, eps, single,
-                opts, source.device, stream.cuda_stream,
+                opts, source.device, stream_ptr,
+                allow_create=not capturing,
             )
             setpts(plan, i_in, 0)
             execute(plan, i_in, 0)
@@ -275,7 +302,8 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
         for i_trans in range(idx.size_bcast):
             plan = _get_plan(
                 nufft_type, dim, n_modes, 1, iflag, eps, single,
-                opts, source.device, stream.cuda_stream,
+                opts, source.device, stream_ptr,
+                allow_create=not capturing,
             )
             setpts(plan, i_in, i_trans)
             execute(plan, i_in, i_trans)
