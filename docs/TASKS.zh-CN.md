@@ -91,7 +91,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 `tests/test_phase1.py` 覆盖 1D/2D double、single、`iflag=+1`、`modeord=1`、
 CPU fallback、改变点后复用 plan、1000 次重复调用、shape/dtype/device 校验
-以及混合设备拒绝；CUDA 测试为 26 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
+以及混合设备拒绝；CUDA 测试为 27 passed。CUDA 后端与直接 DFT oracle 在 double `eps=1e-10`、
 single `eps=1e-5` 下一致。用相同 2D 输入与 `jax-finufft` 1.3.1（CPU 和
 CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反转点轴和
 `n_modes`，因为 cuFINUFFT 使用 Fortran 顺序；见 `docs/ref/finufft.md`。
@@ -258,7 +258,7 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
 - Python 测试：源码环境 `python -m pytest -q tests` → 11 passed、
-  1 skipped（无 warp）；CUDA 环境 → 26 passed
+  1 skipped（无 warp）；CUDA 环境 → 27 passed
 
 注意：本轮验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。
