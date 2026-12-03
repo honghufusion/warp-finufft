@@ -257,7 +257,8 @@ CUDA）手工对拍，结果也与同一个 oracle 一致。2D 调用前会反�
   `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
-- Python 测试：`python -m pytest -q tests` → 10 passed
+- Python 测试：源码环境 `python -m pytest -q tests` → 11 passed、
+  1 skipped（无 warp）；CUDA 环境 → 24 passed
 
 注意：本轮验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
 Phase 1 实现。

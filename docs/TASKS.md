@@ -275,7 +275,8 @@ letting `wp.Tape` silently skip the external call.
   `cuda=True`, `cuda_device_count=8`, `cufinufft_version=2.6.0`, `cpu=False`
 - Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
   `finufft_version=2.6.0`, `cuda=False`
-- Python tests: `python -m pytest -q tests` → 10 passed
+- Python tests: source checkout `python -m pytest -q tests` → 11 passed,
+  1 skipped (no warp); CUDA environment → 24 passed
 
 This round verifies the build plumbing and backend discovery. The
 `nufft1/2/3` numerical path is still Phase 1 work.
