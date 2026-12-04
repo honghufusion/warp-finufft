@@ -70,11 +70,11 @@ per-call blocking when measuring the JAX kernel itself.
 
 - CPU: use the direct-DFT fallback for small/medium `KQ`; enable FINUFFT CPU
   when the transform is large enough to amortise plan/FFTW overhead.
-- CUDA: use `warp_finufft` for normal bounce sizes. The cuFINUFFT path is
+- CUDA: use `warp_finufft` for normal application sizes. The cuFINUFFT path is
   already around 0.1 ms at `K=1024, Q=4096`, so it is launch-bound below that.
-- For a GPU direct-sum kernel such as `warpdesc.fourier`, expect it to win for
-  very small `KQ` because the cuFINUFFT plan/launch overhead is comparable to
-  the whole small transform. A reasonable starting threshold is
+- For a GPU direct-sum kernel, expect it to win for very small `KQ` because
+  the cuFINUFFT plan/launch overhead is comparable to the whole small
+  transform. A reasonable starting threshold is
   `KQ < ~1e6` -> direct sum, `KQ > ~1e7` -> cuFINUFFT; measure the actual
   crossover in the target application before hard-coding it.
 - Do not call `makeplan` per transform. The plan cache is keyed by device,

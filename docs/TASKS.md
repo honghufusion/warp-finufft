@@ -60,8 +60,8 @@ documentation, and build boundary are fixed.
 
 ## Phase 1 — Type-2 MVP (1D/2D, value path)
 
-**Goal:** cover the DESC use case first: `nufft1d2r` / `nufft2d2r`, i.e.
-evaluate a set of Fourier coefficients at a batch of nonuniform points. No AD,
+**Goal:** cover the 1D/2D type-2 use case first: `nufft1d2r` / `nufft2d2r`,
+i.e. evaluate a set of Fourier coefficients at a batch of nonuniform points. No AD,
 no 3D, no broadcast batching yet.
 
 - [x] Map `Opts` to `cufinufft_opts` (`modeord`, `upsampfac`, `gpu_method`,
@@ -146,8 +146,8 @@ cross-check; against jax-finufft 1.3.1 it reports a worst absolute error of
 
 ## Phase 3 — Warp integration, performance, CUDA graph
 
-**Goal:** make `warp_finufft` usable on the warpdesc/DESC hot path, not just
-in a one-off demo.
+**Goal:** make `warp_finufft` usable on a production hot path, not just in a
+one-off demo.
 
 - [x] Zero-copy `wp.array`: use `.ptr` directly, no NumPy round-trip
 - [x] Stream ordering with Warp kernels: no implicit synchronization around
@@ -160,12 +160,13 @@ in a one-off demo.
 - [x] Align `gpu_device_id` with `wp.get_device()`
 - [x] Multi-GPU: one plan cache per device
 - [x] Benchmark `K`, `Q`, `ntrans`, and `eps` sweeps
-- [x] Crossover with direct-sum / `warpdesc.fourier`
+- [x] Direct-sum crossover measured against the NumPy reference;
+      a GPU direct-sum kernel comparison remains a recommendation
 - [x] End-to-end comparison with `jax-finufft`
 
 **Acceptance**
 
-- Reproducible benchmarks for typical bounce sizes (K ~ 1e2–1e3,
+- Reproducible benchmarks for typical application sizes (K ~ 1e2–1e3,
   Q ~ 1e3–1e4).
 - No `makeplan` on every call.
 - No extra host-device synchronization; verified with Nsight or CUDA events.
@@ -206,7 +207,7 @@ letting `wp.Tape` silently skip the external call.
 
 - First derivatives agree with finite differences at `1e-5..1e-7` depending on
   dtype.
-- Document whether the warpdesc bounce gradient path uses this or keeps the
+- Document whether an application should use these rules or keep its
   dense-matrix path.
 
 **Validation record**
@@ -219,9 +220,9 @@ with jax-finufft 1.3.1 and reports a worst absolute error of `8.2e-14`.
 
 The explicit API is `jvp1`, `jvp2`, `jvp3`, `vjp1`, `vjp2`, `vjp3`.  VJP is
 for the source coefficients; point-coordinate VJPs are not implemented,
-matching jax-finufft's `transpose`, which returns `None` for points.  The
-warpdesc bounce path can keep its existing dense/analytic transpose until a
-point VJP is needed.
+matching jax-finufft's `transpose`, which returns `None` for points.  An
+application can keep its existing dense/analytic transpose until a point VJP is
+needed.
 
 ---
 
@@ -240,7 +241,7 @@ point VJP is needed.
       - direct DFT fallback with zero external dependencies
       - runtime dispatch by measured `KQ` threshold
 - [x] Separate CUDA and CPU wheel variants (do not force FFTW on CUDA users)
-- [x] Example integration with `warpdesc` / DESC
+- [x] Example integration with a generic Warp application
 - [x] Minimal migration guide from `jax_finufft`
 - [x] Compatibility matrix (Warp, CUDA, FINUFFT)
 
@@ -335,8 +336,6 @@ Hardening choices:
   deconvolution)
 - Full CPU NUFFT numerical bindings (only build plumbing exists so far)
 - JAX array interoperability (`wp.from_jax` / `to_jax`)
-- Full `jax_finufft` JVP/VJP
-- Modifying `warpdesc` / `optimize-warp`
 
 ---
 

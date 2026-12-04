@@ -128,7 +128,7 @@ Reasons:
 
 ### 3.3 `setpts` and moving points
 
-Bounce-integral query points change every iteration, but `n_modes`, `eps`, and
+Moving query points change every iteration, but `n_modes`, `eps`, and
 `dtype` do not. Therefore:
 
 - cache plans by `(shape, eps, ...)`;
@@ -266,8 +266,8 @@ Point-coordinate VJPs are not implemented.  This matches jax-finufft, whose
 transpose returns `None` for points, and keeps the source-coefficient path
 usable without a scatter/reduction kernel.  Elementwise tangent preparation
 (frequency/point weighting) currently uses NumPy for clarity; the transform
-terms themselves run through the native NUFFT.  The warpdesc bounce gradient can
-keep its existing dense/analytic transpose until a point VJP is needed.
+terms themselves run through the native NUFFT.  A caller can keep its existing
+dense/analytic transpose until a point VJP is needed.
 
 ---
 
@@ -368,45 +368,51 @@ tested matrix yet.  See `docs/INSTALL.md` and `docs/COMPATIBILITY.md`.
 
 ---
 
-## 7. Integration with warpdesc
+## 7. Integration with a Warp application
 
-DESC currently uses `jax_finufft.nufft2` for type-2 evaluation. warpdesc
-currently replaces that with direct summation in `warpdesc.fourier` /
-`chebyshev.ifft_mmt`.
+A Warp application can call `warp_finufft.nufft2` directly when it already
+holds Fourier coefficients and nonuniform evaluation points.
 
-When wiring `warp_finufft` into warpdesc:
+When replacing an existing direct-sum evaluation:
 
-1. Keep `nufft2` input/output shapes identical to `jax_finufft`.
-2. Use FINUFFT CPU when it is built and `KQ` is above the measured threshold;
-   otherwise use the direct-sum path. Use `warp_finufft` on CUDA.
-3. Benchmark before replacing every bounce evaluation with NUFFT.
-4. Keep the gradient path on warpdesc's existing dense-matrix / analytic
-   derivatives until phase 4 JVP/VJP is validated.
+1. Keep `nufft2` input/output shapes aligned with `jax_finufft`.
+2. On CPU, use FINUFFT CPU when it is built and `KQ` is above the measured
+   threshold; otherwise use the direct-sum path. This is caller policy, not
+   automatic library dispatch. Use `warp_finufft` on CUDA.
+3. Benchmark before replacing the existing evaluation path with NUFFT.
+4. Keep the gradient path on the application's existing dense-matrix /
+   analytic derivatives until a point-coordinate VJP is needed;
+   source-coefficient JVP/VJP rules are available now.
 
 ---
 
 ## 7.1 Performance
 
 `benchmarks/bench_nufft.py` sweeps `K`, `Q`, `ntrans`, and `eps` for type-2.
-On the test GPU the cuFINUFFT path is about 0.10–0.16 ms for the sampled
-bounce-scale cases; NumPy direct DFT is about 3.3–519 ms on the same machine.
+On the test GPU the cuFINUFFT path is about 0.10–0.16 ms for the
+representative cases; NumPy direct DFT is about 3.3–519 ms on the same machine.
 `ntrans=4` with shared points is about 1.5x a single transform, not 4x, which
 shows the batch path is doing useful work.  See `benchmarks/README.md` for the
 full table and the recommendation.
 
-## 8. Open questions
+## 8. Resolved decisions and remaining questions
 
-- Can cuFINUFFT 2.6.0 switch `gpu_stream` after plan creation? Current answer:
-  no; the cache key must include the stream.
-- Is `setpts` CUDA-graph capture-safe? Resolved in phase 3: yes after a
-  warmup call; the plan must be created outside capture.
-- Should 3D double precision automatically fall back to `gpu_method=1` due to
-  shared-memory limits? jax-finufft does this in `update_opts`.
-- How should jax-finufft's `vmap`/batch rules be expressed with Warp arrays?
-  Resolved in phase 2: broadcast leading shapes, use pointer-stride metadata,
-  and place singleton point axes in `ntrans` when the blocks are contiguous.
-- What is the measured direct-DFT vs. FINUFFT CPU crossover for the warpdesc
-  bounce sizes? `benchmarks/bench_nufft.py` provides the reproducible sweep;
+Resolved:
+
+- `gpu_stream` cannot be switched after plan creation; the cache key includes
+  the stream.
+- `setpts` / `execute` are CUDA-graph capturable after a warmup call; the plan
+  must be created outside capture (Phase 3).
+- 3D double uses `gpu_method=1` when the automatic method is requested, which
+  avoids the shared-memory limit (Phase 6).
+- `vmap`/batch rules: broadcast leading shapes, use pointer-stride metadata,
+  and place singleton point axes in `ntrans` when blocks are contiguous
+  (Phase 2).
+
+Remaining:
+
+- What is the measured direct-DFT vs. FINUFFT CPU crossover for typical
+  application sizes? `benchmarks/bench_nufft.py` provides the reproducible sweep;
   the current heuristic is direct-sum below roughly `KQ=1e6` and cuFINUFFT
   above roughly `KQ=1e7`, with the real crossover measured per application.
 - If CPU FINUFFT is enabled, should it use FFTW3 or DUCC0? FFTW3 is the default

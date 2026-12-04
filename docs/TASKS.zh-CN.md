@@ -56,7 +56,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 
 ## Phase 1 — Type-2 MVP（1D/2D，value path）
 
-**目标**：先覆盖 DESC 实际使用的 `nufft1d2r` / `nufft2d2r` 场景：
+**目标**：先覆盖 1D/2D type-2 的典型场景：`nufft1d2r` / `nufft2d2r`，
 给定一组 Fourier 系数，在一批非均匀点上求值。先不做 AD，不做 3D，
 不做广播 batch。
 
@@ -135,8 +135,7 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 
 ## Phase 3 — Warp 集成、性能、CUDA graph
 
-**目标**：让 `warp_finufft` 在 warpdesc/DESC 的热路径上可用，而不是只能
-做单次 demo。
+**目标**：让 `warp_finufft` 可用于生产热路径，而不是只能做单次 demo。
 
 - [x] `wp.array` 零拷贝：直接使用 `.ptr`，不经过 NumPy
 - [x] 与 Warp kernel 的 stream 顺序：调用前后不隐式同步
@@ -148,12 +147,13 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 - [x] `gpu_device_id` 与 `wp.get_device()` 对齐
 - [x] 多 GPU：每设备独立 plan cache
 - [x] benchmark：`K`、`Q`、`ntrans`、`eps` 扫描
-- [x] 与 direct-sum / `warpdesc.fourier` 的交叉点
+- [x] 与 NumPy reference 的 direct-sum 交叉点；GPU direct-sum kernel 对比
+      仅作为推荐
 - [x] 与 `jax-finufft` 的端到端性能对比
 
 **验收**
 
-- 典型 bounce 规模（K ~ 10²–10³，Q ~ 10³–10⁴）有可复现的 benchmark。
+- 典型应用规模（K ~ 10²–10³，Q ~ 10³–10⁴）有可复现的 benchmark。
 - 不在每次调用重新 `makeplan`。
 - 不引入额外 host-device 同步；用 Nsight / CUDA event 证明。
 - 文档写明 direct-sum 与 cuFINUFFT 的建议切换阈值。
@@ -189,7 +189,7 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 **验收**
 
 - 一阶导数的有限差分相对误差在 `1e-5..1e-7`（按 dtype）。
-- 文档明确：warpdesc 的 bounce 梯度路径是否使用它，还是继续用稠密矩阵。
+- 文档明确：应用应使用这些规则，还是继续使用稠密矩阵路径。
 
 **验证记录**
 
@@ -201,8 +201,8 @@ cuFINUFFT；实际交叉点在目标应用中实测后写死。
 
 显式 API 为 `jvp1`、`jvp2`、`jvp3`、`vjp1`、`vjp2`、`vjp3`。VJP 只对
 source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
-`transpose` 对点返回 `None` 一致。warpdesc 的 bounce 梯度路径在需要点 VJP
-之前可以继续使用现有稠密/解析转置。
+`transpose` 对点返回 `None` 一致。应用在需要点 VJP 之前可以继续使用现有
+稠密/解析转置。
 
 ---
 
@@ -221,7 +221,7 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
       - 零额外依赖的直接 DFT fallback
       - 按实测 `KQ` 阈值做运行时分派
 - [x] 分离 CUDA 与 CPU wheel 变体，不把 FFTW 强加给 CUDA 用户
-- [x] `warpdesc` / DESC 的接入示例
+- [x] 通用 Warp 应用接入示例
 - [x] 最小使用文档：从 `jax_finufft` 迁移的 diff
 - [x] 版本兼容矩阵（Warp、CUDA、FINUFFT）
 
@@ -310,8 +310,6 @@ FINUFFT 2.6.x 版本检查、CPU 子进程调用和 fork 后的缓存守卫。CU
 - 不实现纯 Warp 的 NUFFT 算法（spreading / FFT / deconvolution）
 - 完整的 CPU NUFFT 数值绑定（目前只有构建管线）
 - 不做 JAX 数组互操作（`wp.from_jax` / `to_jax`）
-- 不做完整的 `jax_finufft` JVP/VJP
-- 不修改 `warpdesc` / `optimize-warp`
 
 ---
 

@@ -118,7 +118,7 @@ PlanCache.get(key)
 
 ### 3.3 `setpts` 与移动点
 
-bounce integral 的查询点每次迭代都会变，但 `n_modes`、`eps`、`dtype`
+移动查询点每次迭代都会变，但 `n_modes`、`eps`、`dtype`
 不变。因此：
 
 - plan 按 `(shape, eps, ...)` 缓存；
@@ -241,8 +241,8 @@ JVP 使用与 jax-finufft 相同的项：切向变换加上每个点/目标方�
 
 点坐标 VJP 未实现。这与 jax-finufft 对点返回 `None` 的 transpose 一致，
 也避免在没有 scatter/reduction kernel 时引入半成品。逐元素切向准备
-（频率/点权重）目前用 NumPy，保证清晰；实际变换项仍走 native NUFFT。warpdesc 的 bounce
-梯度在需要点 VJP 之前可以继续使用现有稠密/解析转置。
+（频率/点权重）目前用 NumPy，保证清晰；实际变换项仍走 native NUFFT。调用方可以
+在需要点 VJP 之前继续使用现有稠密/解析转置。
 
 ---
 
@@ -339,42 +339,46 @@ CPU/CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW：
 
 ---
 
-## 7. 与 warpdesc 的接入点
+## 7. 与 Warp 应用的接入点
 
-DESC 当前通过 `jax_finufft.nufft2` 做 type-2 求值。warpdesc 现在用
-`warpdesc.fourier` / `chebyshev.ifft_mmt` 的直接求和替代。
+当 Warp 应用已经持有 Fourier 系数和非均匀求值点时，可以直接调用
+`warp_finufft.nufft2`。
 
-`warp_finufft` 接入 warpdesc 时建议：
+替换现有 direct-sum 求值时：
 
 1. 保持 `nufft2` 的输入输出形状与 `jax_finufft` 一致；
 2. CPU 上如果构建了 FINUFFT CPU 且 `KQ` 超过实测阈值，用 FINUFFT CPU；
-   否则走 direct-sum。CUDA 上走 `warp_finufft`；
-3. 用 benchmark 决定 `KQ` 阈值，不要默认把所有 bounce 求值换成 NUFFT；
-4. 梯度路径继续用 warpdesc 现有的稠密矩阵/解析导数，除非 phase 4 的
-   JVP/VJP 已经验证。
+   否则走 direct-sum。这是调用方策略，不是库内自动分派。CUDA 上走
+   `warp_finufft`；
+3. 用 benchmark 决定是否把现有求值路径换成 NUFFT；
+4. 梯度路径继续用应用现有的稠密矩阵/解析导数，直到需要 point-coordinate
+   VJP；source-coefficient JVP/VJP 现在已经可用。
 
 ---
 
 ## 7.1 性能
 
 `benchmarks/bench_nufft.py` 扫描 type-2 的 `K`、`Q`、`ntrans` 和 `eps`。
-测试 GPU 上，cuFINUFFT 路径在采样 bounce 规模约 0.10–0.16 ms；同机 NumPy
+测试 GPU 上，cuFINUFFT 路径在典型应用规模约 0.10–0.16 ms；同机 NumPy
 直接 DFT 约 3.3–519 ms。共享点的 `ntrans=4` 约是单次 transform 的 1.5 倍，
 而不是 4 倍，说明 batch 路径确实有效。完整表格和建议见
 `benchmarks/README.md`。
 
-## 8. 未决问题
+## 8. 已解决的决定与剩余问题
 
-- cuFINUFFT 2.6.0 的 `gpu_stream` 是否能在 plan 创建后安全切换？
-  当前结论：不能，cache key 必须包含 stream。
-- `setpts` 是否 CUDA-graph capture-safe？phase 3 已确认：warmup 后可以；
-  plan 必须在 capture 外创建。
-- 3D double 的 shared-memory 限制是否需要在 `Opts` 层自动降级到
-  `gpu_method=1`？jax-finufft 在 `update_opts` 里做了这个处理。
-- `jax-finufft` 的 `vmap`/batch 规则如何在 Warp 侧表达？phase 2 已确定：
-  广播 leading shape，用指针 stride 元数据，单例点轴在 block 连续时放进
-  `ntrans`。
-- warpdesc bounce 规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
+已解决：
+
+- `gpu_stream` 不能在 plan 创建后切换；cache key 包含 stream。
+- warmup 后 `setpts` / `execute` 可以 CUDA-graph capture；plan 必须在
+  capture 外创建（Phase 3）。
+- 请求自动方法时，3D double 使用 `gpu_method=1`，避开 shared-memory 限制
+  （Phase 6）。
+- `vmap`/batch 规则：广播 leading shape，用指针 stride 元数据，单例点轴在
+  block 连续时放进 `ntrans`（Phase 2）。
+
+剩余问题：
+
+- 典型应用规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
   `benchmarks/bench_nufft.py` 提供可复现扫描；当前启发式是 `KQ < ~1e6`
   用 direct-sum，`KQ > ~1e7` 用 cuFINUFFT，实际阈值按目标应用实测。
 - 如果启用 CPU FINUFFT，用 FFTW3 还是 DUCC0？FFTW3 是默认选择，但它是
