@@ -23,7 +23,7 @@ English version: [`DESIGN.md`](DESIGN.md).
 3. **CUDA 优先**。默认构建只绑定 cuFINUFFT。FINUFFT CPU 是可选后端；
    没有它时，CPU 走直接 DFT fallback。
 4. **不隐藏生命周期**。plan、stream、device 的所有权在文档中写清楚。
-5. **先 value path，后 AD**。`wp.Tape` 无法自动穿过外部调用，不做“看起来可微”的假象。
+5. **value path 与显式 AD**。`wp.Tape` 无法自动穿过外部调用，应提供显式规则，而不是制造“看起来可微”的假象。
 
 ---
 
@@ -53,7 +53,7 @@ nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 | 复数 | `complex64/128` | `wp.vec2f/vec2d`（实部/虚部交错） |
 | 执行 | JAX primitive / JIT | Python 入口 + CUDA launch |
 | batch | `shapes.py` 广播后压平 | 同样规则，已在 `shapes.py` 实现 |
-| AD | `custom_jvp` + transpose | phase 4；先只做 value path |
+| AD | `custom_jvp` + transpose | 显式 `jvp*`/`vjp*`；source-coefficient VJP（point VJP 未实现） |
 | stream | XLA platform stream | `wp.get_stream()` |
 | CPU | FINUFFT CPU | FINUFFT CPU（可选）或直接 DFT fallback |
 
@@ -67,8 +67,15 @@ nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 
 ```text
 modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
-gpu_maxbatchsize, gpu_debug, gpu_device_id, gpu_stream
+gpu_maxbatchsize, gpu_debug
 ```
+
+plan 还会接收 `gpu_device_id` 和 `gpu_stream`，但它们是 native plan 参数，
+不是 `Opts` 字段。
+
+注意：cuFINUFFT 2.6 的默认 `upsampfac` 是 0（auto），而 jax-finufft 的
+`Opts.gpu_upsampfac` 默认是 2.0。`warp-finufft` 为可移植性保留 jax-finufft
+默认值；除非调用方覆盖，native plan 收到 2.0。
 
 CPU-only 字段（`nthreads`、`fftw`、`spread_*`）保留是为了接口兼容，
 CUDA 路径忽略。
@@ -81,9 +88,11 @@ CUDA 路径忽略。
 
 ```text
 csrc/
-├── bindings.cpp             nanobind 模块：backend_info + 后续 nufft 入口
-├── cufinufft_wrapper.h      typed plan 模板声明
-└── cufinufft_wrapper.cc     makeplan/setpts/execute/destroy 的模板实现
+├── bindings.cpp             nanobind 模块：backend_info、Plan、CpuPlan
+├── plan.*                   CUDA Plan：type 1/2/3、ntrans
+├── cpu_plan.*               FINUFFT CPU Plan
+├── cufinufft_wrapper.*      CUDA typed plan helpers
+└── finufft_wrapper.*        CPU typed FINUFFT helpers
 ```
 
 `cufinufft_wrapper` 参考 `jax-finufft` 的同名文件，做两件事：
@@ -106,7 +115,8 @@ PlanCache.get(key)
 
 ```text
 (type, dim, n_modes, n_transforms, iflag, eps, dtype,
- modeord, device_id, stream)
+ modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+ gpu_maxbatchsize, gpu_debug, device_id, stream)
 ```
 
 原因：
@@ -135,8 +145,9 @@ cache。
 Warp 侧：
 
 ```python
-stream = wp.get_stream(device).cuda_stream
-opts.gpu_stream = stream
+stream = wp.get_stream(device)
+# 把 stream.cuda_stream（以及 device ordinal）传给 native plan。
+# Python `Opts` 没有 gpu_stream 字段。
 ```
 
 注意：
@@ -168,7 +179,8 @@ cuFINUFFT 的 C API 返回 `FINUFFT_ERR_*` 整数。native 层必须：
   `wp.Stream` 对象，确保 native plan 析构里的 `cudaStreamSynchronize` 不会
   遇到已释放句柄。
 - **3D double。** `gpu_method == 0`（auto）时，3D double plan 使用
-  `gpu_method = 1`，与 jax-finufft 的 shared-memory fallback 一致。
+  `gpu_method = 1`（nonuniform-points driven，non-shared-memory），与
+  jax-finufft 的 fallback 一致。
 - **非有限点。** 不在 device 上预检，NaN 会传播。需要有限输入时由调用方先
   校验。
 - **Fork。** CUDA plan 不是 fork-safe。继承非空 plan cache 的进程会得到明确
@@ -308,8 +320,8 @@ FINUFFT_STATIC_LINKING=ON
 
 默认 wheel 只带 CUDA 后端，不引入 FFTW。`WARP_FINUFFT_USE_CPU=ON`
 会加入 FINUFFT CPU 和 FFTW3 依赖，适合单独的 CPU wheel 或纯 CPU 环境。
-没有构建 CPU FINUFFT 时，CPU 路径使用直接 DFT fallback；具体选哪条路径
-按实测的 `KQ` 规模决定。
+没有构建 CPU FINUFFT 时，CPU 路径使用直接 DFT fallback。`KQ` 比较是调用方
+在 direct sum 与 FINUFFT 之间选择时的建议，不是自动运行时分派。
 
 ### 6.3 为什么用静态链接
 

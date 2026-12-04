@@ -24,8 +24,8 @@ Design principles:
 3. **CUDA first.** The default build binds cuFINUFFT only. FINUFFT CPU is an
    optional backend; when it is absent, CPU uses a direct DFT fallback.
 4. **Do not hide lifetime.** Plan, stream, and device ownership are documented.
-5. **Value path first, AD later.** `wp.Tape` cannot cross an external call;
-   avoid pretending it can.
+5. **Value path and explicit AD.** `wp.Tape` cannot cross an external call;
+   provide explicit rules instead of pretending it can.
 
 Chinese version: [`DESIGN.zh-CN.md`](DESIGN.zh-CN.md).
 
@@ -57,7 +57,7 @@ The mathematical definitions (same as jax-finufft):
 | complex | `complex64/128` | `wp.vec2f/vec2d` (interleaved real/imag) |
 | execution | JAX primitive / JIT | Python entry + CUDA launch |
 | batch | flatten in `shapes.py` | same rule, implemented in `shapes.py` |
-| AD | `custom_jvp` + transpose | phase 4; value path first |
+| AD | `custom_jvp` + transpose | explicit `jvp*`/`vjp*`; source-coefficient VJPs (point VJPs not implemented) |
 | stream | XLA platform stream | `wp.get_stream()` |
 | CPU | FINUFFT CPU | FINUFFT CPU (optional) or direct DFT fallback |
 
@@ -71,8 +71,11 @@ CUDA backend reads only:
 
 ```text
 modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
-gpu_maxbatchsize, gpu_debug, gpu_device_id, gpu_stream
+gpu_maxbatchsize, gpu_debug
 ```
+
+The plan also receives `gpu_device_id` and `gpu_stream` as explicit native-plan
+arguments; they are not `Opts` fields.
 
 CPU-only fields (`nthreads`, `fftw`, `spread_*`) are retained for interface
 compatibility and ignored on the CUDA path.
@@ -90,9 +93,11 @@ caller overrides it.
 
 ```text
 csrc/
-├── bindings.cpp             nanobind module: backend_info, later nufft entry
-├── cufinufft_wrapper.h      typed plan template declarations
-└── cufinufft_wrapper.cc     makeplan/setpts/execute/destroy templates
+├── bindings.cpp             nanobind module: backend_info, Plan, CpuPlan
+├── plan.*                   CUDA Plan: type 1/2/3, ntrans
+├── cpu_plan.*               FINUFFT CPU Plan
+├── cufinufft_wrapper.*      CUDA typed plan helpers
+└── finufft_wrapper.*        CPU typed FINUFFT helpers
 ```
 
 `cufinufft_wrapper` follows the jax-finufft file of the same name. It does two
@@ -116,7 +121,8 @@ The cache key must include:
 
 ```text
 (type, dim, n_modes, n_transforms, iflag, eps, dtype,
- modeord, device_id, stream)
+ modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+ gpu_maxbatchsize, gpu_debug, device_id, stream)
 ```
 
 Reasons:
@@ -146,8 +152,9 @@ cache itself is thread-safe.
 Warp side:
 
 ```python
-stream = wp.get_stream(device).cuda_stream
-opts.gpu_stream = stream
+stream = wp.get_stream(device)
+# Pass stream.cuda_stream (and the device ordinal) to the native plan.
+# Python `Opts` has no gpu_stream field.
 ```
 
 Notes:
@@ -182,7 +189,8 @@ The cuFINUFFT C API returns `FINUFFT_ERR_*` integers. The native layer must:
   stream.  The Python cache retains the `wp.Stream` object so the native
   `cudaStreamSynchronize` in the plan destructor never sees a freed handle.
 - **3D double.**  When `gpu_method == 0` (auto), 3D double plans use
-  `gpu_method = 1`, matching jax-finufft's shared-memory fallback.
+  `gpu_method = 1` (nonuniform-points driven, non-shared-memory), matching
+  jax-finufft's fallback.
 - **Non-finite points.**  They are not prevalidated on device; NaN propagates
   through the transform.  Callers that require finite input should validate
   before the call.
@@ -335,8 +343,9 @@ FINUFFT_STATIC_LINKING=ON
 The default wheel carries only the CUDA backend and does not depend on FFTW.
 `WARP_FINUFFT_USE_CPU=ON` adds FINUFFT CPU and its FFTW3 dependency; that build
 is intended for a separate CPU wheel or a CPU-only environment. When CPU
-FINUFFT is not built, the CPU path uses the direct DFT fallback and the
-practical choice is by measured `KQ` size.
+FINUFFT is not built, the CPU path uses the direct DFT fallback. The `KQ`
+comparison is caller guidance when choosing between direct sum and FINUFFT,
+not an automatic runtime switch.
 
 ### 6.3 Why static linking
 

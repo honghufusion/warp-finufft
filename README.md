@@ -16,8 +16,9 @@ rethinking the transform API.
 > broadcasting, batching, zero-copy pointer dispatch, per-device/stream plan
 > caching, CUDA graph capture, explicit JVP/VJP, optional FINUFFT CPU,
 > packaging/CI, and reproducible benchmarks are implemented. Phase 6 adds
-> bounded caches, `clear_plan_cache()`, fork/capture guards, 3D shared-memory
-> fallback, and lifecycle hardening; see [`docs/TASKS.md`](docs/TASKS.md).
+> bounded caches, `clear_plan_cache()`, fork/capture guards, the 3D
+> non-shared-memory fallback, and lifecycle hardening; see
+> [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 
@@ -34,7 +35,7 @@ The main differences from `jax-finufft` are consequences of the host framework:
 | array type | JAX arrays | `wp.array` |
 | complex storage | native complex dtypes | interleaved `wp.vec2f` / `wp.vec2d` |
 | execution | JAX primitive, JIT/vmap | host-orchestrated cuFINUFFT launch |
-| autodiff | `custom_jvp` + transpose rules | planned: explicit JVP/VJP or direct-kernel fallback |
+| autodiff | `custom_jvp` + transpose rules | explicit `jvp*` / `vjp*`; source-coefficient VJPs (point VJPs not implemented) |
 | stream | XLA platform stream | Warp stream (`wp.get_stream()`) |
 | backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA (cuFINUFFT); optional FINUFFT CPU; direct DFT fallback |
 
@@ -58,10 +59,10 @@ Explicit derivatives use the same argument layout:
 ```python
 jvp1(output_shape, source, *points, tangents=(dsource, *dpoints), ...)
 jvp2(source, *points, tangents=(dsource, *dpoints), ...)
-jvp3(source, *source_points, *targets, tangents=(dsource, *dx, *ds), ...)
+jvp3(source, *points, tangents=(dsource, *dx, *ds), ...)
 vjp1(output_shape, cotangent, *points, ...)
 vjp2(cotangent, source, *points, ...)
-vjp3(cotangent, source, *source_points, *targets, ...)
+vjp3(cotangent, source, *points, ...)
 ```
 
 `vjp*` returns the source-coefficient gradient; point-coordinate VJPs are not
@@ -98,7 +99,8 @@ warp-finufft-v0.0.1-dev.git/
 │   ├── bindings.cpp        # nanobind module
 │   ├── plan.*              # CUDA Plan: type 1/2/3, ntrans
 │   ├── cpu_plan.*          # FINUFFT CPU Plan
-│   └── cufinufft_wrapper.* # typed makeplan/setpts/execute/destroy helpers
+│   ├── cufinufft_wrapper.* # CUDA typed plan helpers
+│   └── finufft_wrapper.*   # CPU typed FINUFFT helpers
 ├── src/warp_finufft/
 │   ├── __init__.py
 │   ├── _backend.py         # native/fallback dispatch, plan cache
@@ -113,9 +115,9 @@ warp-finufft-v0.0.1-dev.git/
 │   ├── README.md
 │   └── bench_nufft.py
 ├── examples/
+│   ├── README.md
 │   ├── basic_cpu.py
 │   ├── basic_cuda.py
-│   ├── README.md
 │   └── surface_nufft2.py
 ├── scripts/
 │   ├── build_cpu_wheel.sh

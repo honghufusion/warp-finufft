@@ -60,19 +60,20 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 给定一组 Fourier 系数，在一批非均匀点上求值。先不做 AD，不做 3D，
 不做广播 batch。
 
-- [x] `Opts` → `cufinufft_opts` 的字段映射（`modeord`、`upsampfac`、
-      `gpu_method`、`gpu_sort`、`gpu_kerevalmeth`、`gpu_maxbatchsize`、
-      `debug`、`gpu_device_id`、`gpu_stream`）
+- [x] `Opts` → `cufinufft_opts` 的字段映射（`modeord`、`gpu_upsampfac` →
+      `upsampfac`、`gpu_method`、`gpu_sort`、`gpu_kerevalmeth`、
+      `gpu_maxbatchsize`、`gpu_debug` → `debug`）；`gpu_device_id` 和
+      `gpu_stream` 作为 native plan 参数单独传入
 - [x] `Plan` RAII：`makeplan` / `setpts` / `execute` / `destroy`
 - [x] Plan 生命周期与缓存
       key = `(type, dim, n_modes, n_transforms, iflag, eps, dtype,
-      modeord, device, stream)`
-- [x] 2D 类型 2 的 1D/2D 原生调用
+      modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+      gpu_maxbatchsize, gpu_debug, device, stream)`
+- [x] type-2 的 1D/2D 原生调用
 - [x] Warp 数组布局：`wp.vec2f` / `wp.vec2d` 交错实虚部，
       校验连续性、dtype、device
-- [x] stream：从 `wp.get_stream()` 取当前 CUDA stream，写入
-      `opts.gpu_stream`；2.6.0 没有 `cufinufft_setstream`，因此
-      stream 变化必须重建 plan
+- [x] stream：从 `wp.get_stream()` 取当前 CUDA stream，并传给 native plan；
+      2.6.0 没有 `cufinufft_setstream`，因此 stream 变化必须重建 plan
 - [x] `nufft2` Python 入口把 `wp.array.ptr`、shape、stride 传给 native
 - [x] 错误码到 Python 异常的映射（`FINUFFT_ERR_*`）
 - [x] 与 NumPy 直接 DFT 对拍：随机点、随机系数、`eps=1e-6..1e-12`

@@ -64,18 +64,20 @@ options, documentation, and build boundary were fixed.
 i.e. evaluate a set of Fourier coefficients at a batch of nonuniform points. No AD,
 no 3D, no broadcast batching yet.
 
-- [x] Map `Opts` to `cufinufft_opts` (`modeord`, `upsampfac`, `gpu_method`,
-      `gpu_sort`, `gpu_kerevalmeth`, `gpu_maxbatchsize`, `debug`,
-      `gpu_device_id`, `gpu_stream`)
+- [x] Map `Opts` to `cufinufft_opts` (`modeord`, `gpu_upsampfac` -> `upsampfac`,
+      `gpu_method`, `gpu_sort`, `gpu_kerevalmeth`, `gpu_maxbatchsize`,
+      `gpu_debug` -> `debug`); `gpu_device_id` and `gpu_stream` are passed
+      separately to the native plan
 - [x] `Plan` RAII: `makeplan` / `setpts` / `execute` / `destroy`
 - [x] Plan lifetime and cache
       key = `(type, dim, n_modes, n_transforms, iflag, eps, dtype,
-      modeord, device, stream)`
+      modeord, gpu_upsampfac, gpu_method, gpu_sort, gpu_kerevalmeth,
+      gpu_maxbatchsize, gpu_debug, device, stream)`
 - [x] Native type-2 calls for 1D and 2D
 - [x] Warp array layout: `wp.vec2f` / `wp.vec2d` interleaved real/imaginary;
       validate contiguity, dtype, and device
-- [x] Stream: read the current CUDA stream from `wp.get_stream()` and write it
-      to `opts.gpu_stream`. cuFINUFFT 2.6.0 has no `cufinufft_setstream`, so a
+- [x] Stream: read the current CUDA stream from `wp.get_stream()` and pass it
+      to the native plan. cuFINUFFT 2.6.0 has no `cufinufft_setstream`, so a
       stream change requires rebuilding the plan
 - [x] `nufft2` Python entry passes `wp.array.ptr`, shape, and stride to native
 - [x] Map `FINUFFT_ERR_*` return codes to Python exceptions
