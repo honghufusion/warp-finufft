@@ -115,7 +115,8 @@ warp-finufft-v0.0.1-dev.git/
 ├── examples/
 │   ├── basic_cpu.py
 │   ├── basic_cuda.py
-│   └── warpdesc_nufft2.py
+│   ├── README.md
+│   └── surface_nufft2.py
 ├── scripts/
 │   ├── build_cpu_wheel.sh
 │   └── build_cuda_wheel.sh

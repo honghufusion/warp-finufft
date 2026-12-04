@@ -32,7 +32,7 @@ def test_docs_and_build_scripts_exist():
         "scripts/build_cpu_wheel.sh",
         "examples/basic_cuda.py",
         "examples/basic_cpu.py",
-        "examples/warpdesc_nufft2.py",
+        "examples/surface_nufft2.py",
     ):
         assert (ROOT / name).exists(), name
 

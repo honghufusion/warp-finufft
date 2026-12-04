@@ -239,7 +239,7 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
 
 新增文档和脚本：`docs/INSTALL.md`、`docs/MIGRATION.md`、
 `docs/COMPATIBILITY.md`（含 zh-CN）、`scripts/build_{cpu,cuda}_wheel.sh`、
-`examples/basic_{cpu,cuda}.py`、`examples/warpdesc_nufft2.py` 和
+`examples/basic_{cpu,cuda}.py`、`examples/surface_nufft2.py` 和
 `.github/workflows/ci.yml`。
 
 ---

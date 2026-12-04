@@ -260,7 +260,8 @@ path. CUDA 13 remains outside the tested matrix.
 
 Packaging/docs added: `docs/INSTALL.md`, `docs/MIGRATION.md`,
 `docs/COMPATIBILITY.md` (and zh-CN variants), `scripts/build_{cpu,cuda}_wheel.sh`,
-`examples/basic_{cpu,cuda}.py`, and `.github/workflows/ci.yml`.
+`examples/basic_{cpu,cuda}.py`, `examples/surface_nufft2.py`, and
+`.github/workflows/ci.yml`.
 
 ---
 
