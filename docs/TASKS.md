@@ -33,8 +33,8 @@ silently rather than numerically.
 ## Phase 0 — Repository, dependencies, build skeleton
 
 **Goal:** the repository configures and builds an importable `_warp_finufft`
-extension. Numerical entry points are still stubs, but the API, options,
-documentation, and build boundary are fixed.
+extension. Numerical entry points were stubs at this stage, but the API,
+options, documentation, and build boundary were fixed.
 
 - [x] Create a standalone git repository `warp-finufft-v0.0.1-dev.git`
 - [x] Download and extract `jax-finufft` v1.3.1 as the reference
@@ -169,7 +169,8 @@ one-off demo.
 - Reproducible benchmarks for typical application sizes (K ~ 1e2–1e3,
   Q ~ 1e3–1e4).
 - No `makeplan` on every call.
-- No extra host-device synchronization; verified with Nsight or CUDA events.
+- No extra host-device synchronization; checked by monkeypatching
+  `wp.synchronize` (Nsight / CUDA-events profiling remains optional).
 - Documented recommendation for direct-sum vs. cuFINUFFT thresholds.
 
 **Validation record**
@@ -239,7 +240,7 @@ needed.
       - optional FINUFFT CPU build (`WARP_FINUFFT_USE_CPU=ON`) with FFTW3 or
         DUCC0
       - direct DFT fallback with zero external dependencies
-      - runtime dispatch by measured `KQ` threshold
+      - runtime dispatch by array device; the `KQ` threshold is caller guidance
 - [x] Separate CUDA and CPU wheel variants (do not force FFTW on CUDA users)
 - [x] Example integration with a generic Warp application
 - [x] Minimal migration guide from `jax_finufft`
@@ -255,7 +256,7 @@ needed.
 
 `tests/test_phase5.py` covers CPU FINUFFT for type 1/2/3 in 1D/2D/3D, CPU plan
 cache reuse, the forced direct-DFT fallback, and backend discovery. The full
-CUDA suite is 129 passed. A CPU-only extension run gives 83 passed and 33
+CUDA suite is 129 passed. A CPU-only extension run gives 86 passed and 39
 skipped (CUDA-only tests), and the CI workflow builds the same FFTW3 CPU
 path. CUDA 13 remains outside the tested matrix.
 
@@ -269,24 +270,27 @@ Packaging/docs added: `docs/INSTALL.md`, `docs/MIGRATION.md`,
 ## Phase 6 — Hardening
 
 - [x] Repeated `setpts` correctness with plan reuse
-- [x] Large sizes / 3D shared-memory limits
+- [x] 3D double correctness and shared-memory-safe method selection
+      (16x16x16 case; larger stress sizes remain optional)
 - [x] Extreme `eps`, negative `iflag`, non-finite points
 - [x] Multi-thread / multi-process / fork safety
-- [x] Memory leaks and error-path cleanup
-- [x] Compatibility checks against later FINUFFT 2.6.x releases
+- [x] Error-path cleanup and bounded caches; explicit leak detection remains optional
+- [x] Built-version assertion for FINUFFT 2.6.x; later 2.6.x releases still
+      need a fresh check
 
 **Validation record**
 
 `tests/test_phase6.py` covers repeated `setpts` with one cached plan, a
 16x16x16 3D double transform, extreme `eps` and `iflag`, non-finite point
-propagation, bounded/clearable caches, error-path non-caching, FINUFFT 2.6.x
-version checks, a CPU subprocess call, and the post-fork cache guard. The full
-CUDA suite is 129 passed; the source-only suite is 13 passed, 6 skipped.
+propagation, bounded/clearable caches, error-path non-caching, a built-version
+assertion for FINUFFT 2.6.x, a CPU subprocess call, and the post-fork cache
+guard. The full CUDA suite is 129 passed; the source-only suite is 13 passed,
+6 skipped.
 
 Hardening choices:
 
-- CUDA plans for 3D double use `gpu_method=1` when `gpu_method=0` (auto), matching
-  jax-finufft's shared-memory fallback.
+- CUDA plans for 3D double use `gpu_method=1` when `gpu_method=0` (auto),
+  matching jax-finufft's non-shared-memory fallback.
 - Both plan caches are bounded to 64 entries; eviction drops the oldest plan.
 - `clear_plan_cache()` is public.
 - Warp `Stream` objects are retained while cached plans may reference them.
@@ -306,35 +310,35 @@ Hardening choices:
 
 2. **CUDA graph capture**
    `makeplan` / `setpts` may allocate, sort, or call Thrust. Do not create plans
-   inside a capture region; verify `setpts` / `execute` capture behavior before
-   including NUFFT in a graph.
+   inside a capture region. Phase 3 verified that `setpts` / `execute` are
+   capturable after a warmup; keep plan creation outside the graph.
 
 3. **Warp has no complex dtype**
    Use interleaved `wp.vec2f` / `wp.vec2d`. Every Python entry must validate
    dtype and contiguity so a real `float64` array is not mistaken for complex.
 
 4. **AD is not free**
-   `wp.Tape` cannot see an external CUDA call. Either implement the type-1 /
-   type-3 transpose explicitly or declare value-only support.
+   `wp.Tape` cannot see an external CUDA call. Explicit `jvp1/2/3` and
+   `vjp1/2/3` rules are required; point-coordinate VJPs remain unimplemented.
 
 5. **Broadcasting semantics**
    `jax_finufft.shapes.py` relies on JAX `broadcast_shapes` and `moveaxis`.
-   Warp arrays have no equivalent, so phase 2 must implement shape flattening
-   explicitly and pin it with tests.
+   Warp arrays have no equivalent; Phase 2 implemented explicit shape
+   flattening and pinned it with tests.
 
 6. **Packaging**
    The `jax-finufft` conda package ships `libcufinufft.a`; a standalone
    `warp-finufft` must build or distribute `libcufinufft` itself. The current
-   choice is static linking from the submodule; production wheels need a
-   separate distribution design.
+   choice is static linking from the submodule; wheel publishing and wider ABI
+   validation remain open.
 
 ---
 
-## Out of scope through Phase 2
+## Out of scope
 
 - Reimplementing the NUFFT algorithm in pure Warp (spreading / FFT /
   deconvolution)
-- Full CPU NUFFT numerical bindings (only build plumbing exists so far)
+- Point-coordinate VJPs
 - JAX array interoperability (`wp.from_jax` / `to_jax`)
 
 ---
@@ -353,8 +357,9 @@ Hardening choices:
   `cuda=True`, `cuda_device_count=8`, `cufinufft_version=2.6.0`, `cpu=False`
 - Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
   `finufft_version=2.6.0`, `cuda=False`
-- Python tests: source checkout `python -m pytest -q tests` → 13 passed,
-  6 skipped (no warp); CUDA environment → 129 passed
+- Python tests at that point: source checkout `python -m pytest -q tests` →
+  13 passed, 6 skipped (no warp); current full-suite counts are recorded in the
+  phase validation sections above.
 
-Phase 0 verified the build plumbing and backend discovery. The
-`nufft1/2/3` numerical path is still Phase 1 work.
+Phase 0 verified the build plumbing and backend discovery. The `nufft1/2/3`
+numerical path was delivered in Phase 1.

@@ -31,7 +31,7 @@ CUDA graph 的行为也要显式测试，因为它们出错时往往是静默的
 ## Phase 0 — 仓库、依赖、构建骨架
 
 **目标**：仓库可以配置、编译出一个可导入的 `_warp_finufft` 扩展；
-数值接口尚未实现，但 API、选项、文档和构建边界已经固定。
+数值接口在这一阶段仍是 stub，但 API、选项、文档和构建边界已经固定。
 
 - [x] 新建独立 git 仓库 `warp-finufft-v0.0.1-dev.git`
 - [x] 下载并解压 `jax-finufft` v1.3.1 作为参考
@@ -155,7 +155,8 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 
 - 典型应用规模（K ~ 10²–10³，Q ~ 10³–10⁴）有可复现的 benchmark。
 - 不在每次调用重新 `makeplan`。
-- 不引入额外 host-device 同步；用 Nsight / CUDA event 证明。
+- 不引入额外 host-device 同步；通过 monkeypatch `wp.synchronize` 检查
+  （Nsight / CUDA event profiling 仍为可选项）。
 - 文档写明 direct-sum 与 cuFINUFFT 的建议切换阈值。
 
 **验证记录**
@@ -219,7 +220,7 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
       - 可选 FINUFFT CPU 构建（`WARP_FINUFFT_USE_CPU=ON`），依赖 FFTW3 或
         DUCC0
       - 零额外依赖的直接 DFT fallback
-      - 按实测 `KQ` 阈值做运行时分派
+      - 按数组 device 做运行时分派；`KQ` 阈值属于调用方建议
 - [x] 分离 CUDA 与 CPU wheel 变体，不把 FFTW 强加给 CUDA 用户
 - [x] 通用 Warp 应用接入示例
 - [x] 最小使用文档：从 `jax_finufft` 迁移的 diff
@@ -233,9 +234,9 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
 **验证记录**
 
 `tests/test_phase5.py` 覆盖 type 1/2/3 在 1D/2D/3D 的 CPU FINUFFT、CPU plan
-缓存复用、强制 direct-DFT fallback 和后端发现。CUDA 全套测试为 129 passed。CPU-only 扩展运行结果为 83 passed、33 skipped
-（仅 CUDA 测试跳过），CI 工作流构建同一条 FFTW3 CPU 路径。CUDA 13 不在已验证
-矩阵内。
+缓存复用、强制 direct-DFT fallback 和后端发现。CUDA 全套测试为 129 passed。
+CPU-only 扩展运行结果为 86 passed、39 skipped（仅 CUDA 测试跳过），CI 工作流
+构建同一条 FFTW3 CPU 路径。CUDA 13 不在已验证矩阵内。
 
 新增文档和脚本：`docs/INSTALL.md`、`docs/MIGRATION.md`、
 `docs/COMPATIBILITY.md`（含 zh-CN）、`scripts/build_{cpu,cuda}_wheel.sh`、
@@ -247,23 +248,24 @@ source coefficients 实现；点坐标 VJP 未实现，这与 jax-finufft 的
 ## Phase 6 — 硬化
 
 - [x] plan 复用下的重复 `setpts` 正确性
-- [x] 大尺寸 / 3D shared-memory 限制
+- [x] 3D double 正确性与 shared-memory-safe 方法选择
+      （16x16x16 用例；更大的压力测试仍为可选项）
 - [x] `eps` 极端值、负 `iflag`、非有限点
 - [x] 多线程 / 多进程 / fork 安全
-- [x] 内存泄漏与错误路径清理
-- [x] 与 FINUFFT 2.6.x 后续版本的兼容检查
+- [x] 错误路径清理与缓存上界；显式泄漏检测仍为可选项
+- [x] 对 FINUFFT 2.6.x 构建版本的断言；后续 2.6.x 版本仍需重新检查
 
 **验证记录**
 
 `tests/test_phase6.py` 覆盖同一 plan 下重复 `setpts`、16x16x16 的 3D double
 变换、极端 `eps` 和 `iflag`、非有限点传播、缓存上界/清理、错误路径不缓存、
-FINUFFT 2.6.x 版本检查、CPU 子进程调用和 fork 后的缓存守卫。CUDA 全套测试为
-129 passed；源码环境 13 passed、6 skipped。
+FINUFFT 2.6.x 构建版本断言、CPU 子进程调用和 fork 后的缓存守卫。CUDA 全套
+测试为 129 passed；源码环境 13 passed、6 skipped。
 
 硬化选择：
 
 - 3D double 在 `gpu_method=0`（auto）时使用 `gpu_method=1`，对齐 jax-finufft
-  的 shared-memory fallback。
+  的 non-shared-memory fallback。
 - 两个 plan cache 都限制为 64 项；淘汰最旧 plan。
 - 公开 `clear_plan_cache()`。
 - 缓存 plan 可能引用 Warp `Stream`，因此保留 Stream 对象生命周期。
@@ -282,33 +284,33 @@ FINUFFT 2.6.x 版本检查、CPU 子进程调用和 fork 后的缓存守卫。CU
 
 2. **CUDA graph capture**
    `makeplan`/`setpts` 可能包含分配、排序、Thrust 调用。不要在 capture
-   区域内创建 plan；先验证 `setpts/execute` 的 capture 行为，再决定是否
-   把 NUFFT 放进 graph。
+   区域内创建 plan。Phase 3 已验证 warmup 后 `setpts/execute` 可 capture；
+   把 plan 创建留在 graph 外。
 
 3. **Warp 没有 complex dtype**
    统一用 `wp.vec2f` / `wp.vec2d` 交错存储。所有 Python 入口都要检查
    dtype 和连续性，避免把 `float64` 实数组误当复数。
 
 4. **AD 不是免费的**
-   `wp.Tape` 看不到外部 CUDA 调用。要么显式实现 type-1/type-3 转置，
-   要么在文档中声明只支持 value path。
+   `wp.Tape` 看不到外部 CUDA 调用。必须提供显式 `jvp1/2/3` 和
+   `vjp1/2/3` 规则；point-coordinate VJP 仍未实现。
 
 5. **广播语义**
    `jax_finufft` 的 `shapes.py` 依赖 JAX 的 `broadcast_shapes` 和
-   `moveaxis`。Warp 数组没有等价物，phase 2 需要自己实现 shape 压平，
+   `moveaxis`。Warp 数组没有等价物；Phase 2 已实现显式 shape 压平，
    并用测试固定行为。
 
 6. **打包**
    `jax-finufft` 的 conda 包已经带 `libcufinufft.a`；独立 `warp-finufft`
-   需要自己解决 `libcufinufft` 的构建和分发。当前先用子模块静态链接，
-   生产 wheel 需要单独设计。
+   需要自己解决 `libcufinufft` 的构建和分发。当前先用子模块静态链接；
+   wheel 发布和更广的 ABI 验证仍待完成。
 
 ---
 
-## 当前范围外（截至 Phase 2）
+## 当前范围外
 
 - 不实现纯 Warp 的 NUFFT 算法（spreading / FFT / deconvolution）
-- 完整的 CPU NUFFT 数值绑定（目前只有构建管线）
+- point-coordinate VJP
 - 不做 JAX 数组互操作（`wp.from_jax` / `to_jax`）
 
 ---
@@ -325,8 +327,8 @@ FINUFFT 2.6.x 版本检查、CPU 子进程调用和 fork 后的缓存守卫。CU
   `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
 - 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
   `finufft_version=2.6.0`、`cuda=False`
-- Python 测试：源码环境 `python -m pytest -q tests` → 13 passed、
-  6 skipped（无 warp）；CUDA 环境 → 129 passed
+- 当时的 Python 测试：源码环境 `python -m pytest -q tests` → 13 passed、
+  6 skipped（无 warp）；当前全套测试数见上面各阶段的验证记录。
 
-注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径仍按
-Phase 1 实现。
+注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径已在
+Phase 1 交付。
