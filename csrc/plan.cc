@@ -5,6 +5,7 @@
 #include <complex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #include "cufinufft_wrapper.h"
 
@@ -72,6 +73,11 @@ void Plan::make_impl(const std::vector<int64_t>& n_modes, int type, int dim,
   opts.modeord = modeord;
   opts.upsampfac = upsampfac;
   opts.gpu_method = gpu_method;
+  // jax-finufft uses the non-shared-memory method for 3D double, where the
+  // default shared-memory path can exhaust per-block shared memory.
+  if (std::is_same<T, double>::value && dim > 2 && opts.gpu_method == 0) {
+    opts.gpu_method = 1;
+  }
   opts.gpu_sort = gpu_sort;
   opts.gpu_kerevalmeth = gpu_kerevalmeth;
   opts.gpu_maxbatchsize = gpu_maxbatchsize;

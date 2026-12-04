@@ -8,6 +8,7 @@ materialising arrays; pointer offsets are passed to the native plan.
 
 from __future__ import annotations
 
+import os
 from importlib import import_module
 from typing import Any
 
@@ -30,10 +31,43 @@ else:
 _PLANS: dict[tuple[Any, ...], Any] = {}
 _PLAN_LOCK = threading.RLock()
 _CPU_PLANS: dict[tuple[Any, ...], Any] = {}
+_MAX_PLANS = 64
+# Keep Warp Stream objects alive as long as any cached Plan may reference them;
+# a destroyed Stream would make Plan::~Plan synchronize an invalid handle.
+_STREAMS: dict[int, Any] = {}
+_PROCESS_PID = os.getpid()
 
 
 def native_available() -> bool:
     return _native is not None
+
+
+def _check_process():
+    global _PROCESS_PID
+    pid = os.getpid()
+    if pid == _PROCESS_PID:
+        return
+    if _PLANS or _CPU_PLANS:
+        raise RuntimeError(
+            "warp_finufft plan cache was inherited across fork. "
+            "Native CUDA plans are not fork-safe; use multiprocessing 'spawn' "
+            "or clear the cache before forking."
+        )
+    _PROCESS_PID = pid
+
+
+def clear_plan_cache():
+    """Drop all cached CUDA/CPU plans; destructors release the native plans."""
+    with _PLAN_LOCK:
+        _PLANS.clear()
+        _CPU_PLANS.clear()
+
+
+def _store_plan(cache, key, plan):
+    if len(cache) >= _MAX_PLANS:
+        oldest = next(iter(cache))
+        del cache[oldest]
+    cache[key] = plan
 
 
 def backend_info() -> dict[str, Any]:
@@ -210,7 +244,7 @@ def _get_plan(
             int(device.ordinal),
             int(stream),
         )
-        _PLANS[key] = plan
+        _store_plan(_PLANS, key, plan)
         return plan
 
 
@@ -307,6 +341,7 @@ def _run_native(nufft_type, idx, source, points, targets, iflag, eps, opts, sing
         raise RuntimeError("Warp did not return a CUDA stream for the device")
     capturing = bool(stream.is_capturing)
     stream_ptr = int(stream.cuda_stream) if stream.cuda_stream is not None else 0
+    _STREAMS[stream_ptr] = stream
 
     def get_plan(ntrans):
         return _get_plan(
@@ -373,7 +408,7 @@ def _get_cpu_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts):
             int(opts.maxbatchsize),
             int(opts.debug),
         )
-        _CPU_PLANS[key] = plan
+        _store_plan(_CPU_PLANS, key, plan)
         return plan
 
 
@@ -395,6 +430,7 @@ def _run_cpu_native(nufft_type, idx, source, points, targets, iflag, eps, opts, 
     )
 
 def _dispatch(nufft_type, output_shape, source, points, targets, iflag, eps, opts):
+    _check_process()
     opts = opts or Opts()
     _check_arrays(source, points, targets, opts)
     idx = shapes.broadcast_and_flatten_inputs(

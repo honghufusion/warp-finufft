@@ -12,7 +12,7 @@ values.  See ``docs/DESIGN.md`` for the array and stream contract.
 
 from __future__ import annotations
 
-from ._backend import backend_info, native_available
+from ._backend import backend_info, clear_plan_cache, native_available
 from ._version import __version__
 from .autodiff import jvp1, jvp2, jvp3, vjp1, vjp2, vjp3
 from .ops import nufft1, nufft2, nufft3
@@ -31,6 +31,7 @@ from .options import (
 __all__ = [
     "__version__",
     "backend_info",
+    "clear_plan_cache",
     "native_available",
     "nufft1",
     "nufft2",
