@@ -39,7 +39,7 @@ Warp 没有标量 complex dtype；使用 `wp.vec2f` / `wp.vec2d` 的交错实虚
 | `nufft2(source, *points)` | 相同 |
 | `nufft3(source, *points)` | 相同 |
 | `Opts`、`NestedOpts`、`unpack_opts` | 同名 |
-| `jax.jvp(lambda: nufft2(...), ...)` | `wf.jvp2(source, *points, tangents=(...)` |
+| `jax.jvp(lambda: nufft2(...), ...)` | `wf.jvp2(source, *points, tangents=(...))` |
 | `jax.vjp(lambda: nufft2(...), ...)` | `wf.vjp2(cotangent, source, *points)` |
 
 `jvp1/2/3` 和 `vjp1/2/3` 是显式的，因为 `wp.Tape` 看不到外部 cuFINUFFT

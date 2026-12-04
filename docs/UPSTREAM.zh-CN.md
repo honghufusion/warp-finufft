@@ -15,7 +15,7 @@ English version: [`UPSTREAM.md`](UPSTREAM.md).
 - `lib/cufinufft_wrapper.{h,cc}` 的 typed plan 封装
 - `lib/jax_finufft_gpu.cc` 的 FFI 调用顺序
 - `src/jax_finufft/options.py` 的字段名和默认值
-- `src/jax_finufft/shapes.py` 的广播规则（phase 2 参考）
+- `src/jax_finufft/shapes.py` 的广播规则
 
 ## finufft / cuFINUFFT
 
@@ -24,12 +24,14 @@ English version: [`UPSTREAM.md`](UPSTREAM.md).
 - 子模块路径：`vendor/finufft`
 - git commit：`dba30cc661af060250d1720f79e7828f0489976a`
 
-当前 CMake 配置：
+默认 CMake 配置（`CMakeLists.txt` 还会强制 OpenMP 和 PIC）：
 
 ```cmake
 FINUFFT_USE_CPU=OFF          # WARP_FINUFFT_USE_CPU，可选
 FINUFFT_USE_CUDA=ON          # WARP_FINUFFT_USE_CUDA
+FINUFFT_USE_OPENMP=ON
 FINUFFT_STATIC_LINKING=ON
+FINUFFT_POSITION_INDEPENDENT_CODE=ON
 FINUFFT_BUILD_TESTS=OFF
 FINUFFT_BUILD_EXAMPLES=OFF
 FINUFFT_BUILD_PYTHON=OFF

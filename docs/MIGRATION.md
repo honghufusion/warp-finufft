@@ -41,7 +41,7 @@ interleaved real/imaginary values.
 | `nufft2(source, *points)` | same |
 | `nufft3(source, *points)` | same |
 | `Opts`, `NestedOpts`, `unpack_opts` | same names |
-| `jax.jvp(lambda: nufft2(...), ...)` | `wf.jvp2(source, *points, tangents=(...)` |
+| `jax.jvp(lambda: nufft2(...), ...)` | `wf.jvp2(source, *points, tangents=(...))` |
 | `jax.vjp(lambda: nufft2(...), ...)` | `wf.vjp2(cotangent, source, *points)` |
 
 `jvp1/2/3` and `vjp1/2/3` are explicit because `wp.Tape` cannot see the

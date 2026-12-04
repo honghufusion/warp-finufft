@@ -15,7 +15,7 @@ Used for:
 - the typed plan wrapper in `lib/cufinufft_wrapper.{h,cc}`
 - the FFI call sequence in `lib/jax_finufft_gpu.cc`
 - field names and defaults in `src/jax_finufft/options.py`
-- the broadcast rules in `src/jax_finufft/shapes.py` (phase 2 reference)
+- the broadcast rules in `src/jax_finufft/shapes.py`
 
 ## finufft / cuFINUFFT
 
@@ -24,12 +24,14 @@ Used for:
 - Submodule path: `vendor/finufft`
 - Git commit: `dba30cc661af060250d1720f79e7828f0489976a`
 
-Current CMake configuration:
+Default CMake configuration (`CMakeLists.txt` also forces OpenMP and PIC):
 
 ```cmake
 FINUFFT_USE_CPU=OFF          # WARP_FINUFFT_USE_CPU, optional
 FINUFFT_USE_CUDA=ON          # WARP_FINUFFT_USE_CUDA
+FINUFFT_USE_OPENMP=ON
 FINUFFT_STATIC_LINKING=ON
+FINUFFT_POSITION_INDEPENDENT_CODE=ON
 FINUFFT_BUILD_TESTS=OFF
 FINUFFT_BUILD_EXAMPLES=OFF
 FINUFFT_BUILD_PYTHON=OFF

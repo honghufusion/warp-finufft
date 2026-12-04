@@ -44,8 +44,8 @@ nufft3(source, *points,               iflag=-1, eps=1e-6, opts=None)
 - source 缺少 series 轴时自动补一个 singleton：type 1/3 补
   `(..., 1, n_j)`，type 2 补一个 singleton 模式轴。
 
-Phase 1 只支持无 batch 的 1D/2D type 2。Phase 2 应该显式移植这个压平规则
-并测试，而不是依赖 Warp 的广播。
+Phase 1 最初只支持无 batch 的 1D/2D type 2。Phase 2 已显式移植这个压平规则
+并用测试固定，而不是依赖 Warp 的广播。
 
 ## 4. 选项
 
@@ -75,8 +75,8 @@ jax-finufft 为三种变换都定义了 custom JVP：
 - type 3：涉及源点、目标频率和系数；
 - transpose（VJP）把 type 2 映射到 type 1，反之亦然。
 
-`wp.Tape` 看不到外部 cuFINUFFT 调用。Phase 4 要么显式实现 type-1/type-3
-转置，要么声明只支持 value path。
+`wp.Tape` 看不到外部 cuFINUFFT 调用。Phase 4 已加入显式 JVP 规则和
+source-coefficient VJP；point-coordinate VJP 仍未实现。
 
 ## 6. GPU 执行顺序
 
@@ -118,7 +118,7 @@ CUDA 实现对每个 plan 的顺序：
 - 没有 JAX primitive/JIT/vmap；主机侧编排 launch；
 - 没有隐式多平台 dispatch；
 - CPU FINUFFT 可选，不是强制 CPU 模块；
-- CPU/小问题使用 direct DFT fallback；
+- CPU 数组且没有 CPU backend 时使用 direct DFT fallback；
 - plan cache key 包含 stream 和 device，因为 cuFINUFFT 2.6 在建 plan 时
   固定两者。
 

@@ -39,8 +39,8 @@ Build a redistributable wheel:
 ./scripts/build_cuda_wheel.sh
 ```
 
-The wheel is written to `dist/`.  CUDA 12.x is the tested line; CUDA 13 needs
-a separate build and is not yet in the compatibility matrix.
+The wheel is written to `dist/`.  CUDA 12.x is the tested line; CUDA 13 has
+not been validated yet.
 
 ## CPU wheel with FINUFFT
 
@@ -68,8 +68,8 @@ FFTW.  Both variants expose the same Python API.
 
 If `WARP_FINUFFT_USE_CPU=OFF` (or the extension has no CPU backend), CPU
 arrays use the direct-DFT fallback in `warp_finufft._reference`.  It has no
-external native dependency and is exact, but is O(KQ).  The dispatch is
-automatic:
+external native dependency and is exact, but is O(KQ).  The device-based
+dispatch is automatic:
 
 ```python
 import warp as wp

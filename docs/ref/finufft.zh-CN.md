@@ -91,15 +91,17 @@ points_fortran = points[:ndim][::-1] + points[ndim:][::-1]
 
 目前从 `Opts` 映射的字段：
 
-- `modeord`、`upsampfac`
+- `modeord`
+- `gpu_upsampfac` -> `upsampfac`
 - `gpu_method`（0 auto，1 nonuniform-points driven，2 shared memory，
   3 output driven）
 - `gpu_sort`
 - `gpu_kerevalmeth`
 - `gpu_maxbatchsize`
-- `gpu_device_id`
-- `gpu_stream`
-- `debug`
+- `gpu_debug` -> `debug`
+
+native plan 还会接收 `gpu_device_id` 和 `gpu_stream`；它们是 plan 参数，
+不是 `Opts` 字段。
 
 已知 cuFINUFFT 行为：
 

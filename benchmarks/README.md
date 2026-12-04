@@ -25,9 +25,9 @@ PYTHONPATH=src python benchmarks/bench_nufft.py --backend jax --reps 5
 ```
 
 The script prints one row per `(K, Q, ntrans, eps)`. `ms` is wall time per
-call; `Gpair/s` is `K * Q * ntrans / time`. The Warp backend synchronizes once
-after the timed loop, not per call. The reference backend is CPU NumPy and
-does not need Warp.
+call; `Gpair/s` is `K * Q * ntrans / time`. The Warp backend synchronizes
+before and after the timed loop, not per call. The reference backend is CPU
+NumPy and does not need Warp.
 
 ## Sample results
 
@@ -77,5 +77,7 @@ per-call blocking when measuring the JAX kernel itself.
   transform. A reasonable starting threshold is
   `KQ < ~1e6` -> direct sum, `KQ > ~1e7` -> cuFINUFFT; measure the actual
   crossover in the target application before hard-coding it.
+- These `KQ` thresholds are caller guidance. `warp_finufft` itself dispatches
+  by array device, not by problem size.
 - Do not call `makeplan` per transform. The plan cache is keyed by device,
   stream, shape, dtype, `eps`, and option set.

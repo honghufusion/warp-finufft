@@ -47,8 +47,8 @@ Defaults differ by type: type 1 uses `iflag=+1`, type 2 and type 3 use
   type 1/3 source gets `(..., 1, n_j)`, type 2 source gets an extra singleton
   mode axis.
 
-Our Phase 1 intentionally supports only unbatched 1D/2D type 2. Phase 2
-should port this flattening rule explicitly and test it, rather than relying on
+Phase 1 initially supported only unbatched 1D/2D type 2. Phase 2 ported this
+flattening rule explicitly and pinned it with tests, rather than relying on
 Warp broadcasting.
 
 ## 4. Options
@@ -82,8 +82,8 @@ jax-finufft defines custom JVPs for all three transform types:
   coefficients.
 - The transpose (VJP) maps type 2 to type 1 and vice versa.
 
-`wp.Tape` cannot see an external cuFINUFFT call. Phase 4 must either implement
-the type-1/type-3 transpose explicitly or declare value-only support.
+`wp.Tape` cannot see an external cuFINUFFT call. Phase 4 added explicit JVP
+rules and source-coefficient VJPs; point-coordinate VJPs remain unimplemented.
 
 ## 6. GPU execution sequence
 
@@ -128,7 +128,7 @@ Changed for Warp:
 - no JAX primitive/JIT/vmap; host-orchestrated launches;
 - no implicit multi-platform dispatch;
 - optional CPU FINUFFT instead of mandatory CPU module;
-- direct DFT fallback for CPU/small problems;
+- direct DFT fallback for CPU arrays without a CPU backend;
 - plan cache keyed by stream and device because cuFINUFFT 2.6 binds both at
   plan creation.
 

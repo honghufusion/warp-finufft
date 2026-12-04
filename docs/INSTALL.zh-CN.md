@@ -37,8 +37,7 @@ WARP_FINUFFT_USE_CPU=OFF
 ./scripts/build_cuda_wheel.sh
 ```
 
-输出在 `dist/`。CUDA 12.x 是已测试版本；CUDA 13 需要单独构建，暂未列入
-兼容矩阵。
+输出在 `dist/`。CUDA 12.x 是已测试版本；CUDA 13 尚未验证。
 
 ## 带 FINUFFT 的 CPU wheel
 
@@ -66,7 +65,7 @@ CPU 和 CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW。两者的 Pyth
 
 如果 `WARP_FINUFFT_USE_CPU=OFF`（或扩展没有 CPU 后端），CPU 数组使用
 `warp_finufft._reference` 的 direct-DFT fallback。它没有额外 native 依赖，
-是精确的，但复杂度为 O(KQ)。分派是自动的：
+是精确的，但复杂度为 O(KQ)。device 分派是自动的：
 
 ```python
 import warp as wp

@@ -103,15 +103,17 @@ This is easy to miss in 1D because reversal is a no-op. It becomes visible in
 
 The fields we currently map from `Opts`:
 
-- `modeord`, `upsampfac`
+- `modeord`
+- `gpu_upsampfac` -> `upsampfac`
 - `gpu_method` (0 auto, 1 nonuniform-points driven, 2 shared memory,
   3 output driven)
 - `gpu_sort`
 - `gpu_kerevalmeth`
 - `gpu_maxbatchsize`
-- `gpu_device_id`
-- `gpu_stream`
-- `debug`
+- `gpu_debug` -> `debug`
+
+The native plan also receives `gpu_device_id` and `gpu_stream`; they are plan
+arguments, not `Opts` fields.
 
 Known cuFINUFFT behavior:
 
