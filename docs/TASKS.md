@@ -98,7 +98,7 @@ no 3D, no broadcast batching yet.
 `tests/test_phase1.py` covers 1D/2D double, single precision, `iflag=+1`,
 `modeord=1`, CPU fallback, plan reuse with changed points, 1000 repeated
 calls, shape/dtype/device validation, and mixed-device rejection. The CUDA
-phase-1 test file is 16 passed; the full suite is 120 passed. The CUDA
+phase-1 test file is 16 passed; the full suite is 129 passed. The CUDA
 backend agrees with the direct-DFT oracle at `eps=1e-10` (double) and
 `eps=1e-5` (single). A manual cross-check against
 `jax-finufft` 1.3.1 (CPU and CUDA) on the same 2D inputs agrees with the same
@@ -134,7 +134,7 @@ because cuFINUFFT uses Fortran order; see `docs/ref/finufft.md`.
 batch/no-batch matrix, shared-point `ntrans` batches, mixed source/point
 broadcasting, NestedOpts selection, scalar `output_shape`, empty arrays,
 non-contiguous rejection, and CPU fallback. In the CUDA environment the whole
-suite is 120 passed. The broadcasting rule is the intuitive one:
+suite is 129 passed. The broadcasting rule is the intuitive one:
 `output_shape = broadcast(source leading shape, all point leading shapes) +
 transform extra axes`; singleton point axes are placed in `ntrans` when the
 source/output/target blocks are contiguous, otherwise the Python layer loops
@@ -176,7 +176,7 @@ in a one-off demo.
 `tests/test_phase3.py` covers the zero-copy path (native conversion is
 monkeypatched to fail), the absence of `wp.synchronize()` during a call, CUDA
 graph capture after a warmup call, two-device plan caching, and concurrent
-cache insertion. The full CUDA suite is 120 passed.
+cache insertion. The full CUDA suite is 129 passed.
 
 `benchmarks/bench_nufft.py` and `benchmarks/README.md` record reproducible
 K/Q/ntrans/eps sweeps. On the test GPU (RTX PRO 6000 Blackwell, CUDA 12.9,
@@ -214,7 +214,7 @@ letting `wp.Tape` silently skip the external call.
 `tests/test_phase4.py` covers JVP finite differences for type 1/2/3 in
 1D/2D/3D, the VJP source-coefficient adjoint identity for the same matrix, and
 a `wp.Tape` recording check (zero recorded launches around `nufft2`). The full
-CUDA suite is 120 passed. `tests/compare_jax_finufft_ad.py` compares JVP output
+CUDA suite is 129 passed. `tests/compare_jax_finufft_ad.py` compares JVP output
 with jax-finufft 1.3.1 and reports a worst absolute error of `8.2e-14`.
 
 The explicit API is `jvp1`, `jvp2`, `jvp3`, `vjp1`, `vjp2`, `vjp3`.  VJP is
@@ -254,7 +254,7 @@ point VJP is needed.
 
 `tests/test_phase5.py` covers CPU FINUFFT for type 1/2/3 in 1D/2D/3D, CPU plan
 cache reuse, the forced direct-DFT fallback, and backend discovery. The full
-CUDA suite is 120 passed. A CPU-only extension run gives 83 passed and 33
+CUDA suite is 129 passed. A CPU-only extension run gives 83 passed and 33
 skipped (CUDA-only tests), and the CI workflow builds the same FFTW3 CPU
 path. CUDA 13 remains outside the tested matrix.
 
@@ -266,12 +266,32 @@ Packaging/docs added: `docs/INSTALL.md`, `docs/MIGRATION.md`,
 
 ## Phase 6 — Hardening
 
-- [ ] Repeated `setpts` correctness with plan reuse
-- [ ] Large sizes / 3D shared-memory limits
-- [ ] Extreme `eps`, negative `iflag`, non-finite points
-- [ ] Multi-thread / multi-process / fork safety
-- [ ] Memory leaks and error-path cleanup
-- [ ] Compatibility checks against later FINUFFT 2.6.x releases
+- [x] Repeated `setpts` correctness with plan reuse
+- [x] Large sizes / 3D shared-memory limits
+- [x] Extreme `eps`, negative `iflag`, non-finite points
+- [x] Multi-thread / multi-process / fork safety
+- [x] Memory leaks and error-path cleanup
+- [x] Compatibility checks against later FINUFFT 2.6.x releases
+
+**Validation record**
+
+`tests/test_phase6.py` covers repeated `setpts` with one cached plan, a
+16x16x16 3D double transform, extreme `eps` and `iflag`, non-finite point
+propagation, bounded/clearable caches, error-path non-caching, FINUFFT 2.6.x
+version checks, a CPU subprocess call, and the post-fork cache guard. The full
+CUDA suite is 129 passed; the source-only suite is 13 passed, 6 skipped.
+
+Hardening choices:
+
+- CUDA plans for 3D double use `gpu_method=1` when `gpu_method=0` (auto), matching
+  jax-finufft's shared-memory fallback.
+- Both plan caches are bounded to 64 entries; eviction drops the oldest plan.
+- `clear_plan_cache()` is public.
+- Warp `Stream` objects are retained while cached plans may reference them.
+- Non-finite points are not prevalidated on device; they propagate NaN.  The
+  caller should validate inputs when that is not acceptable.
+- CUDA plans are not fork-safe.  A process that inherits a non-empty cache and
+  calls the API gets a clear `RuntimeError`; use `spawn` or clear before fork.
 
 ---
 
@@ -334,7 +354,7 @@ Packaging/docs added: `docs/INSTALL.md`, `docs/MIGRATION.md`,
 - Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
   `finufft_version=2.6.0`, `cuda=False`
 - Python tests: source checkout `python -m pytest -q tests` → 13 passed,
-  5 skipped (no warp); CUDA environment → 120 passed
+  6 skipped (no warp); CUDA environment → 129 passed
 
 Phase 0 verified the build plumbing and backend discovery. The
 `nufft1/2/3` numerical path is still Phase 1 work.

@@ -173,6 +173,23 @@ The cuFINUFFT C API returns `FINUFFT_ERR_*` integers. The native layer must:
 - `destroy` any plan created on the failing path;
 - never place a half-initialized plan in the cache.
 
+### 3.6 Hardening
+
+- **Bounded caches.**  Both CUDA and CPU plan caches hold at most 64 entries;
+  the oldest entry is dropped on overflow.  `clear_plan_cache()` releases all
+  cached plans explicitly.
+- **Stream lifetime.**  Cached CUDA plans may reference a stream from a scoped
+  stream.  The Python cache retains the `wp.Stream` object so the native
+  `cudaStreamSynchronize` in the plan destructor never sees a freed handle.
+- **3D double.**  When `gpu_method == 0` (auto), 3D double plans use
+  `gpu_method = 1`, matching jax-finufft's shared-memory fallback.
+- **Non-finite points.**  They are not prevalidated on device; NaN propagates
+  through the transform.  Callers that require finite input should validate
+  before the call.
+- **Fork.**  CUDA plans are not fork-safe.  A process that inherits a
+  non-empty plan cache gets a clear `RuntimeError`; use `spawn` or clear the
+  cache before forking.
+
 ---
 
 ## 4. Array and dtype contract

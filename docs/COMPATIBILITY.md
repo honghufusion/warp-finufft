@@ -30,6 +30,10 @@ to avoid forcing FFTW onto CUDA users.
   device changes require a new plan.
 - CUDA graph capture needs a warmed plan; `makeplan` is not capture-safe.
 - Point-coordinate VJPs are not implemented; source-coefficient VJPs are.
+- CUDA plan caches are bounded to 64 entries and are not fork-safe; use
+  `spawn` or call `clear_plan_cache()` before forking.
+- Non-finite points are not prevalidated and propagate NaN.
+- 3D double uses the non-shared-memory cuFINUFFT method when `gpu_method=0`.
 - FFTW3 is GPLv2+; a CPU FINUFFT wheel has different distribution terms from
   the Apache-2.0 CUDA wheel.
 - CUDA 13 and future FINUFFT 2.6.x releases need a fresh compatibility check.

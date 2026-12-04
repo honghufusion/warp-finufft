@@ -10,14 +10,14 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 5 (0.0.1.dev0).**
+> **Status: Phase 6 (0.0.1.dev0).**
 > The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
 > submodule, type-1/2/3 value path for 1D/2D/3D, single precision,
 > broadcasting, batching, zero-copy pointer dispatch, per-device/stream plan
-> caching, CUDA graph capture, explicit JVP/VJP, and reproducible benchmarks
-> are implemented. Phase 5 adds the optional FINUFFT CPU backend, CPU/GPU
-> wheel scripts, CI, examples, migration notes, and a compatibility matrix;
-> see [`docs/TASKS.md`](docs/TASKS.md).
+> caching, CUDA graph capture, explicit JVP/VJP, optional FINUFFT CPU,
+> packaging/CI, and reproducible benchmarks are implemented. Phase 6 adds
+> bounded caches, `clear_plan_cache()`, fork/capture guards, 3D shared-memory
+> fallback, and lifecycle hardening; see [`docs/TASKS.md`](docs/TASKS.md).
 
 ## Why
 

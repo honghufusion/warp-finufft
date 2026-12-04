@@ -160,6 +160,20 @@ cuFINUFFT 的 C API 返回 `FINUFFT_ERR_*` 整数。native 层必须：
 - 在异常路径上 `destroy` 已创建的 plan；
 - 不把半初始化的 plan 放进 cache。
 
+### 3.6 硬化
+
+- **cache 上界。** CUDA 和 CPU plan cache 各最多 64 项；溢出时淘汰最旧项。
+  `clear_plan_cache()` 可显式释放所有缓存 plan。
+- **Stream 生命周期。** 缓存 plan 可能引用 scoped stream；Python cache 保留
+  `wp.Stream` 对象，确保 native plan 析构里的 `cudaStreamSynchronize` 不会
+  遇到已释放句柄。
+- **3D double。** `gpu_method == 0`（auto）时，3D double plan 使用
+  `gpu_method = 1`，与 jax-finufft 的 shared-memory fallback 一致。
+- **非有限点。** 不在 device 上预检，NaN 会传播。需要有限输入时由调用方先
+  校验。
+- **Fork。** CUDA plan 不是 fork-safe。继承非空 plan cache 的进程会得到明确
+  `RuntimeError`；使用 `spawn` 或 fork 前清空 cache。
+
 ---
 
 ## 4. 数组与 dtype 约定

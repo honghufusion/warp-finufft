@@ -30,6 +30,10 @@
   stream/device 必须新建 plan。
 - CUDA graph capture 需要先 warmup plan；`makeplan` 不是 capture-safe。
 - 点坐标 VJP 未实现；source-coefficient VJP 已实现。
+- CUDA plan cache 上限 64，且不是 fork-safe；使用 `spawn` 或 fork 前调用
+  `clear_plan_cache()`。
+- 非有限点不预检，会传播 NaN。
+- 3D double 在 `gpu_method=0` 时使用非 shared-memory 的 cuFINUFFT 方法。
 - FFTW3 是 GPLv2+；CPU FINUFFT wheel 的分发条款与 Apache-2.0 的 CUDA wheel
   不同。
 - CUDA 13 和未来 FINUFFT 2.6.x 需要重新做兼容检查。
