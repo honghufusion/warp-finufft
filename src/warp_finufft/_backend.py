@@ -61,6 +61,7 @@ def clear_plan_cache():
     with _PLAN_LOCK:
         _PLANS.clear()
         _CPU_PLANS.clear()
+        _STREAMS.clear()
 
 
 def _store_plan(cache, key, plan):
