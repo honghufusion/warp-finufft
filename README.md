@@ -112,8 +112,17 @@ warp-finufft-v0.0.1-dev.git/
 │   └── shapes.py           # broadcasting / flattening
 ├── tests/
 ├── benchmarks/
-│   ├── README.md
-│   └── bench_nufft.py
+│   ├── REPORT.md
+│   ├── REPORT.zh-CN.md
+│   ├── benchlib/              # shared cases, inputs, timing, JSON store
+│   ├── run_numpy_cpu.py
+│   ├── run_jax_cpu.py
+│   ├── run_warp_cpu.py
+│   ├── run_jax_gpu.py
+│   ├── run_warp_gpu.py
+│   ├── plot_results.py
+│   ├── results/               # date-stamped results-YYYY-MM-DD.json
+│   └── figures/
 ├── examples/
 │   ├── README.md
 │   ├── basic_cpu.py
@@ -202,11 +211,17 @@ print(wf.backend_info())
 
 ## Benchmarks
 
-Reproducible type-2 sweeps live in [`benchmarks/`](benchmarks/README.md):
+The benchmark report is [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
+([中文](benchmarks/REPORT.zh-CN.md)). It contains the harness commands and the
+Phase 7 study.
 
 ```bash
-PYTHONPATH=src python benchmarks/bench_nufft.py --backend warp --reps 20
-PYTHONPATH=src python benchmarks/bench_nufft.py --backend reference --reps 5
+python benchmarks/run_warp_gpu.py --suite all --device 5 \
+  --reps 5 --batches 3 --warmup 2
+python benchmarks/run_warp_cpu.py --suite all \
+  --reps 5 --batches 3 --warmup 2
+python benchmarks/plot_results.py --exclude-providers numpy-cpu \
+  --max-ratio 0
 ```
 
 ## Upstream versions

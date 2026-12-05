@@ -166,12 +166,9 @@ transform extra axes`；当 source/output/target 的块连续时，单例点轴�
 调用期间不出现 `wp.synchronize()`、warmup 后的 CUDA graph capture、双设备
 plan cache 和并发 cache 插入。CUDA 全套测试为 129 passed。
 
-`benchmarks/bench_nufft.py` 和 `benchmarks/README.md` 记录可复现的
-K/Q/ntrans/eps 扫描。在测试 GPU（RTX PRO 6000 Blackwell，CUDA 12.9，
-complex128，2D type-2）上，warp-finufft 在采样规模下约 0.10–0.16 ms；
-NumPy 直接 DFT 约 3.3–519 ms；jax-finufft 含 JAX Python dispatch 约
-2.8 ms。推荐启发式：`KQ < ~1e6` 用 direct-sum，`KQ > ~1e7` 用
-cuFINUFFT；实际交叉点在目标应用中实测后写死。
+`benchmarks/benchlib/` 提供共享的 smoke/correct/core/scaling/stress/compare 套件。
+Phase 3 记录了一个小的 type-2/2D/complex128 基线；这些数字是历史记录，
+已由 `benchmarks/REPORT.md` 中的 Phase 7 报告取代。
 
 ---
 
@@ -276,6 +273,87 @@ FINUFFT 2.6.x 构建版本断言、CPU 子进程调用和 fork 后的缓存守�
 
 ---
 
+## Phase 7 — 大规模性能与扩展性
+
+**目标**：把 Phase 3 的 smoke benchmark 扩展成可复现的性能研究，回答
+`docs/DESIGN.md` §5.3、§7、§7.1 和 §8 中的性能与规模问题：CUDA/CPU 路径
+随 transform 类型、维度、dtype、`K`、`Q`、`ntrans`、`eps` 如何变化；
+direct sum 与 FINUFFT 的交叉点在哪里；实际规模边界在哪里。
+
+Phase 3 保留为 type-2/2D/double 的最小检查；Phase 7 覆盖完整公开接口，
+并记录足够的元数据和原始数据，使每个数字都可复现。
+
+**覆盖用例**
+
+- [x] 定义 benchmark 矩阵：type 1/2/3 × 1D/2D/3D × `vec2f`/`vec2d` ×
+      CUDA/CPU（可用时），覆盖 `K`、`Q`、`ntrans`、`eps`、共享点/
+      每 transform 独立点以及广播 case。
+- [x] 在 `benchmarks/REPORT.md` 写清目标规模：core 为
+      `K=1e4–1e6`、`Q=1e4–1e6`、`ntrans=1–16`；stress 为 `K` 最高 `2e7`、
+      `Q` 最高 `1e7`、`ntrans` 最高 `64`；`eps=1e-3..1e-12`。
+- [x] 增加 CPU 基线：FINUFFT CPU（FFTW3，可选 DUCC0）和 NumPy direct DFT，
+      包括线程数及 plan/FFTW 初始化扫描。
+- [x] 增加同输入对比基线：`jax-finufft`（double；单独报告 dispatch
+      开销）和 2D GPU direct-sum kernel。
+- [~] 覆盖实际重要的规模边界：大型 1D/2D/3D case、3D double 的
+      shared-memory 行为、可运行的最大 `K`/`Q`/`ntrans`、内存占用和
+      plan cache 淘汰。
+
+**测量与诊断**
+
+- [x] 将 harness 拆分为 `benchmarks/benchlib/` 和五个 provider runner，
+      使用一个按日期命名的 JSON 结果库。
+- [~] 分别测量冷启动 `makeplan`、plan cache 命中、`setpts`、`execute`、
+      完整调用、输出分配和主机同步开销。
+- [~] 每个计时 case 都与 direct-DFT oracle 对拍，拒绝超出请求容差或产生
+      非有限值的结果。
+- [~] 固定统计协议：warmup、重复次数、median、p95、离散度、异常值处理和
+      多次运行方差。
+- [~] 测量 `eps` 敏感性、batching（`ntrans`）、多 GPU、stream 切换以及
+      可用时的 CUDA graph capture/replay。
+- [~] 多 GPU 主测试使用 GPU 4–7 组，0–3 和跨组作为对照；记录拓扑和
+      peer-copy 带宽。
+
+**报告**
+
+- [x] 编写 `benchmarks/REPORT.md` 及其中文版，记录软件/硬件/构建版本、
+      case 矩阵、方法、原始数据路径、结果、对比、交叉点分析、规模边界、
+      结论、复现命令、注意事项和变更记录。
+- [x] 用报告结果更新 `docs/TASKS.md` / `docs/DESIGN.md` 中的性能说明。
+
+**验收**
+
+- `benchmarks/REPORT.md` 回答 `docs/DESIGN.md` §5.3、§7、§7.1 和 §8 中的
+  每个问题，并区分实测结果与建议。
+- 每个报告 case 都记录类型、维度、dtype、`K`、`Q`、`ntrans`、`eps`、
+  backend、device、软件版本和计时协议。
+- correctness 矩阵每个 case 都通过 direct-DFT 检查；大型计时 case 复用
+  相同代码路径，并明确标注为未逐项检查。
+- 报告记录 CPU/GPU 和 direct-sum/FINUFFT 交叉点、实际规模边界，以及
+  plan 初始化与 warm reuse 的成本。
+- 日期命名的 JSON 和复现命令随报告一起提交。
+
+**状态：** Phase 7 报告已在当前主机上完成。单精度 JAX 对比、并发多 GPU
+扩展、stream/graph 计时和内部内存 profile 仍为后续工作。
+
+**验证记录**
+
+Phase 7 已执行：
+
+- 单一日期结果文件：
+  `benchmarks/results/results-2026-12-05.json`
+- 五个 provider：`numpy-cpu`、`jax-cpu`、`warp-cpu`、`jax-gpu`、`warp-gpu`
+- 每个 provider 84 个 case（smoke/correct/core/scaling/stress/compare）
+- NumPy 跳过 20M ops 以上 case；JAX CPU 用 100B 上限，可测完整个 scaling
+  扫描（stress ≥1T 仍跳过）；JAX single 标记为 unsupported
+- 跨 provider 对比和规模图由 `benchmarks/plot_results.py` 生成（四个非 NumPy
+  provider，对数坐标）
+
+所有 correctness case 通过。完整结果、注意事项和命令见
+`benchmarks/REPORT.md` / `benchmarks/REPORT.zh-CN.md`。
+
+---
+
 ## 关键风险
 
 1. **stream 绑定在 plan 创建时**
@@ -314,22 +392,3 @@ FINUFFT 2.6.x 构建版本断言、CPU 子进程调用和 fork 后的缓存守�
 - point-coordinate VJP
 - 不做 JAX 数组互操作（`wp.from_jax` / `to_jax`）
 
----
-
-## Phase 0 验证记录（2026-12-03）
-
-- `git submodule status`：
-  `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
-- CMake 配置：CUDA 12.8，`FINUFFT_USE_CPU=OFF`，`FINUFFT_USE_CUDA=ON`
-- CUDA 构建：`_warp_finufft` 链接静态 `libcufinufft.a` 成功
-- CPU 构建：`WARP_FINUFFT_USE_CPU=ON`、`WARP_FINUFFT_USE_CUDA=OFF`，
-  链接静态 `libfinufft.a` 和系统 FFTW3；`backend_info()` 返回 `cpu=True`
-- 冒烟测试（CUDA-only）：`backend_info()` 返回 `native=True`、`cuda=True`、
-  `cuda_device_count=8`、`cufinufft_version=2.6.0`、`cpu=False`
-- 冒烟测试（CPU-only）：`backend_info()` 返回 `cpu=True`、
-  `finufft_version=2.6.0`、`cuda=False`
-- 当时的 Python 测试：源码环境 `python -m pytest -q tests` → 13 passed、
-  6 skipped（无 warp）；当前全套测试数见上面各阶段的验证记录。
-
-注意：Phase 0 验证的是构建管线和后端发现，`nufft1/2/3` 的数值路径已在
-Phase 1 交付。

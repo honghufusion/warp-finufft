@@ -370,11 +370,14 @@ CPU/CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW：
 
 ## 7.1 性能
 
-`benchmarks/bench_nufft.py` 扫描 type-2 的 `K`、`Q`、`ntrans` 和 `eps`。
-测试 GPU 上，cuFINUFFT 路径在典型应用规模约 0.10–0.16 ms；同机 NumPy
-直接 DFT 约 3.3–519 ms。共享点的 `ntrans=4` 约是单次 transform 的 1.5 倍，
-而不是 4 倍，说明 batch 路径确实有效。完整表格和建议见
-`benchmarks/README.md`。
+`benchmarks/REPORT.md` 是 Phase 7 的权威记录。在测试 GPU（RTX PRO 6000
+Blackwell，CUDA 12.9，Warp 1.19.0，FINUFFT 2.6.0）上，CUDA type-2 core
+case 约 0.10–0.46 ms，type-1 约 0.15–0.52 ms，type-3 约 0.96–5.69 ms。
+Stress case 在 3D 达到 `K=256^3`、2D 达到 `K=4096^2`，采样结果均在 25 ms
+以内。`ntrans=4` 约为单次 transform 的 2.9 倍；`K=1e6` 时 `ntrans=64`
+约为 56 倍。受控 K/Q 扫描在高端呈次线性（log-log 斜率约 0.5–0.7），
+不是线性；64× batch 的成本是单次的 16.7 倍。正确性、CPU/GPU 交叉点、
+规模图、plan 生命周期、注意事项和原始数据见报告。
 
 ## 8. 已解决的决定与剩余问题
 
@@ -387,11 +390,17 @@ CPU/CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW：
   （Phase 6）。
 - `vmap`/batch 规则：广播 leading shape，用指针 stride 元数据，单例点轴在
   block 连续时放进 `ntrans`（Phase 2）。
+- 交叉点：`KQ≈16.8M` 时 FINUFFT CPU 比 NumPy direct DFT 快 1,060–3,187 倍；
+  朴素 GPU direct sum 在 `KQ=65,536` 以上已经落后。测量范围内未观察到
+  direct-sum 交叉点（Phase 7）。
+- plan 生命周期：core case 中冷 plan/first call 约 1–2 ms；warm cache 复用
+  很关键（Phase 7）。
+- double `jax-finufft` 对比：包含 Python/JAX dispatch 时，cuFINUFFT 快
+  2.7–30.2 倍（Phase 7）。CPU 上 warp-finufft 比 JAX 快 64–1,503 倍，
+  比 NumPy 快 433–2,864 倍（实测 case）。
 
 剩余问题：
 
-- 典型应用规模下，直接 DFT 与 FINUFFT CPU 的实测交叉点在哪里？
-  `benchmarks/bench_nufft.py` 提供可复现扫描；当前启发式是 `KQ < ~1e6`
-  用 direct-sum，`KQ > ~1e7` 用 cuFINUFFT，实际阈值按目标应用实测。
 - 如果启用 CPU FINUFFT，用 FFTW3 还是 DUCC0？FFTW3 是默认选择，但它是
   GPLv2+；DUCC0 避开该许可证，但增加另一个 C++ 依赖。
+- 并发多 GPU 扩展、单精度 JAX 对比和 stream/graph 计时仍为后续工作。

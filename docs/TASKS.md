@@ -182,13 +182,9 @@ monkeypatched to fail), the absence of `wp.synchronize()` during a call, CUDA
 graph capture after a warmup call, two-device plan caching, and concurrent
 cache insertion. The full CUDA suite is 129 passed.
 
-`benchmarks/bench_nufft.py` and `benchmarks/README.md` record reproducible
-K/Q/ntrans/eps sweeps. On the test GPU (RTX PRO 6000 Blackwell, CUDA 12.9,
-complex128, 2D type-2), warp-finufft is about 0.10–0.16 ms for the sampled
-cases; NumPy direct DFT is about 3.3–519 ms; jax-finufft is about 2.8 ms with
-JAX Python dispatch included. The documented heuristic is direct-sum for
-`KQ < ~1e6`, cuFINUFFT for `KQ > ~1e7`, with the actual crossover measured in
-the target application.
+`benchmarks/benchlib/` provides the reproducible shared smoke/correct/core/scaling/stress/compare suites. Phase 3 recorded a small type-2/2D/complex128 baseline; those numbers
+are historical and are superseded by the Phase 7 report in
+`benchmarks/REPORT.md`.
 
 ---
 
@@ -303,6 +299,95 @@ Hardening choices:
 
 ---
 
+## Phase 7 — Large-scale performance and scaling
+
+**Goal:** replace the Phase 3 smoke benchmark with a reproducible performance
+study that answers the performance and scale questions in `docs/DESIGN.md`
+(§5.3, §7, §7.1, and §8): how the CUDA and CPU paths scale with transform
+type, dimension, dtype, `K`, `Q`, `ntrans`, and `eps`; where direct sum and
+FINUFFT cross over; and where the practical size limits are.
+
+Phase 3 remains the minimal type-2/2D/double check. Phase 7 covers the full
+public surface and records enough metadata and raw data to reproduce each
+number.
+
+**Workload coverage**
+
+- [x] Define the benchmark matrix: type 1/2/3 × 1D/2D/3D × `vec2f`/`vec2d` ×
+      CUDA/CPU where available, with `K`, `Q`, `ntrans`, `eps`, shared and
+      per-transform points, and broadcast cases.
+- [x] Record the target scale envelope in `benchmarks/REPORT.md`: core
+      `K=1e4–1e6`, `Q=1e4–1e6`, `ntrans=1–16`; stress `K` up to `2e7`,
+      `Q` up to `1e7`, `ntrans` up to `64`; `eps=1e-3..1e-12`.
+- [x] Add CPU baselines: FINUFFT CPU (FFTW3, optional DUCC0) and NumPy direct
+      DFT, including thread-count and plan/FFTW setup sweeps.
+- [x] Add same-input comparison baselines: `jax-finufft` (double; dispatch
+      overhead reported separately) and a 2D GPU direct-sum kernel.
+- [~] Cover the plan and space limits that matter in practice: large 1D/2D/3D
+      cases, 3D double shared-memory behavior, maximum feasible
+      `K`/`Q`/`ntrans`, memory footprint, and plan-cache eviction.
+
+**Measurement and diagnostics**
+
+- [x] Split the harness into `benchmarks/benchlib/` plus five provider
+      runners, with one date-stamped JSON result store.
+- [~] Measure cold `makeplan`, warm plan-cache hit, `setpts`, `execute`,
+      full-call, output allocation, and host-synchronization costs separately.
+- [~] Validate every timed case against the direct-DFT oracle and reject runs
+      that miss the requested tolerance or produce non-finite values.
+- [~] Use a fixed protocol: warmups, repetitions, median, p95, spread, outlier
+      handling, and run-to-run variance.
+- [~] Measure `eps` sensitivity, batching (`ntrans`), multi-GPU, stream
+      switching, and CUDA graph capture/replay where supported.
+- [~] For multi-GPU runs, use GPU 4–7 as the primary group and 0–3/cross-group
+      as comparison; record topology and peer-copy bandwidth.
+
+**Reporting**
+
+- [x] Write `benchmarks/REPORT.md` and its zh-CN translation with
+      software/hardware/build versions, case matrix, methodology, raw-data
+      paths, results, comparisons, crossover analysis, limits, conclusions,
+      reproduction commands, caveats, and a change log.
+- [x] Update the performance notes in `docs/TASKS.md` / `docs/DESIGN.md`
+      from the report.
+
+**Acceptance**
+
+- `benchmarks/REPORT.md` answers each question in `docs/DESIGN.md` §5.3, §7,
+  §7.1, and §8, and separates measured results from recommendations.
+- Every reported case records type, dimension, dtype, `K`, `Q`, `ntrans`,
+  `eps`, backend, device, software versions, and timing protocol.
+- Every correctness-matrix case passes the direct-DFT check; large timed
+  cases share the checked code path and are listed as unchecked.
+- The report documents CPU/GPU and direct-sum/FINUFFT crossover points, the
+  practical large-size limits, and plan setup versus warm reuse.
+- The date-stamped JSON and reproduction commands are committed with the
+  report.
+
+**Status:** the Phase 7 report is complete for the available host. JAX
+single-precision comparison, concurrent multi-GPU scaling, stream/graph
+timing, and internal memory profiling remain follow-ups.
+
+**Validation record**
+
+Phase 7 executed:
+
+- one date-stamped result store:
+  `benchmarks/results/results-2026-12-05.json`
+- five providers: `numpy-cpu`, `jax-cpu`, `warp-cpu`, `jax-gpu`,
+  `warp-gpu`
+- 84 cases per provider (smoke/correct/core/scaling/stress/compare)
+- NumPy skips cases above 20M pair operations; JAX CPU uses a 100B cap so it
+  measures the full scaling sweeps (stress ≥1T still skipped); JAX single
+  precision is marked unsupported
+- cross-provider comparison and scaling figures generated by
+  `benchmarks/plot_results.py` (four non-NumPy providers, log-scale axes)
+
+All correctness cases passed. The full results, caveats, and commands are in
+`benchmarks/REPORT.md` / `benchmarks/REPORT.zh-CN.md`.
+
+---
+
 ## Key risks
 
 1. **Stream is bound at plan creation**
@@ -343,25 +428,3 @@ Hardening choices:
 - Point-coordinate VJPs
 - JAX array interoperability (`wp.from_jax` / `to_jax`)
 
----
-
-## Phase 0 validation record (2026-12-03)
-
-- `git submodule status`:
-  `dba30cc661af060250d1720f79e7828f0489976a vendor/finufft (v2.6.0)`
-- CMake configuration: CUDA 12.8, `FINUFFT_USE_CPU=OFF`,
-  `FINUFFT_USE_CUDA=ON`
-- CUDA build: `_warp_finufft` linked against static `libcufinufft.a`
-- CPU build: `WARP_FINUFFT_USE_CPU=ON`, `WARP_FINUFFT_USE_CUDA=OFF` linked
-  against static `libfinufft.a` and system FFTW3; `backend_info()` reports
-  `cpu=True`
-- Smoke test (CUDA-only build): `backend_info()` returns `native=True`,
-  `cuda=True`, `cuda_device_count=8`, `cufinufft_version=2.6.0`, `cpu=False`
-- Smoke test (CPU-only build): `backend_info()` returns `cpu=True`,
-  `finufft_version=2.6.0`, `cuda=False`
-- Python tests at that point: source checkout `python -m pytest -q tests` →
-  13 passed, 6 skipped (no warp); current full-suite counts are recorded in the
-  phase validation sections above.
-
-Phase 0 verified the build plumbing and backend discovery. The `nufft1/2/3`
-numerical path was delivered in Phase 1.

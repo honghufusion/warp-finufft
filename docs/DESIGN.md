@@ -397,12 +397,16 @@ When replacing an existing direct-sum evaluation:
 
 ## 7.1 Performance
 
-`benchmarks/bench_nufft.py` sweeps `K`, `Q`, `ntrans`, and `eps` for type-2.
-On the test GPU the cuFINUFFT path is about 0.10–0.16 ms for the
-representative cases; NumPy direct DFT is about 3.3–519 ms on the same machine.
-`ntrans=4` with shared points is about 1.5x a single transform, not 4x, which
-shows the batch path is doing useful work.  See `benchmarks/README.md` for the
-full table and the recommendation.
+`benchmarks/REPORT.md` is the authoritative Phase 7 record. On the test GPU
+(RTX PRO 6000 Blackwell, CUDA 12.9, Warp 1.19.0, FINUFFT 2.6.0), the core
+CUDA type-2 cases are about 0.10–0.46 ms, type-1 is about 0.15–0.52 ms, and
+type-3 is about 0.96–5.69 ms. Stress cases reach `K=256^3` in 3D and
+`K=4096^2` in 2D while remaining below 25 ms in the sampled set.
+`ntrans=4` costs about 2.9x a single transform; `ntrans=64` with
+`K=1e6` is about 56x. Controlled K/Q sweeps are sublinear at the high end
+(log-log slopes ~0.5–0.7), not linear, and a 64× batch costs 16.7× a single
+transform. See the report for correctness, CPU/GPU crossover, scaling plots,
+plan-lifecycle data, caveats, and raw data.
 
 ## 8. Resolved decisions and remaining questions
 
@@ -417,12 +421,19 @@ Resolved:
 - `vmap`/batch rules: broadcast leading shapes, use pointer-stride metadata,
   and place singleton point axes in `ntrans` when blocks are contiguous
   (Phase 2).
+- Crossover: at `KQ≈16.8M`, FINUFFT CPU is 1,060x–3,187x faster than NumPy
+  direct DFT; the naive GPU direct sum loses at `KQ=65,536` and above. No
+  direct-sum crossover was observed in the measured range (Phase 7).
+- Plan lifecycle: cold plan/first call is roughly 1–2 ms in the core cases;
+  warm cache reuse is essential (Phase 7).
+- Double-precision `jax-finufft` comparison: cuFINUFFT is 2.7x–30.2x faster
+  with Python/JAX dispatch included (Phase 7). On CPU, warp-finufft is
+  64x–1,503x faster than JAX and 433x–2,864x faster than NumPy in the
+  measured cases.
 
 Remaining:
 
-- What is the measured direct-DFT vs. FINUFFT CPU crossover for typical
-  application sizes? `benchmarks/bench_nufft.py` provides the reproducible sweep;
-  the current heuristic is direct-sum below roughly `KQ=1e6` and cuFINUFFT
-  above roughly `KQ=1e7`, with the real crossover measured per application.
 - If CPU FINUFFT is enabled, should it use FFTW3 or DUCC0? FFTW3 is the default
   and is GPLv2+; DUCC0 avoids that license but adds another C++ dependency.
+- Concurrent multi-GPU scaling, single-precision JAX comparison, and
+  stream/graph timing remain follow-ups.
