@@ -70,11 +70,10 @@ K/Q/ntrans/eps 扫描；只有 stress case（≥1T 对运算）仍被跳过。JA
 `jax-finufft` 1.3.1 在当前环境拒绝 `complex64` 而标记为 `unsupported`。Warp
 运行所有 case。
 
-Case id 编码 suite、变换类型、维度和尺寸标记，例如 `cmp_t2_2d_65k` 表示
-`compare` suite、type 2、2D、`K=65536`。`65k` 后缀是 **K（总模数）**，不是
-Q；部分 compare case 的 K 与 Q 恰好都是 65536，因此短名有歧义，应以表中的
-`K`、`Q` 列为准，不要从 id 推断 Q。`scale_k_*` 固定 Q 扫 K，`scale_q_*`
-固定 K 扫 Q，`scale_b_*` 扫 `ntrans`。
+Case id 编码 suite、类型、维度和尺寸标记：`cmp_t2_2d_65k` 即 compare、type 2、
+2D、`K=65536`。`65k` 后缀是 **K（总模数）**，不是 Q；K=Q 时短名有歧义，应以
+表中 `K`/`Q` 列为准，而非 id。同理 `scale_k_*` 固定 Q 扫 K、`scale_q_*` 扫
+Q、`scale_b_*` 扫 `ntrans`。
 
 `K*Q*ntrans <= 20M` 时与 NumPy direct-DFT oracle 对拍；更大的计时 case 标记
 `checked=false`。
@@ -110,8 +109,8 @@ GPU 上，warp-finufft 比 JAX GPU 快 2.6×–29.4×；在 NumPy 可测量的�
 NumPy CPU 快 560×–7,706×。CPU 上，warp-finufft 比 JAX CPU 快
 55×–1,507×，比 NumPy 快 475×–2,972×。
 
-下面的 compare 图只画四个非 NumPy provider，并对 y 轴取对数（NumPy 在上表
-中，但因比其余慢一个数量级而不画入图）。
+下面的 compare 图只画四个非 NumPy provider，y 轴取对数（NumPy 在上表中，因
+远慢而不画入图）。
 
 ![Compare latency](figures/compare_median_ms.png)
 
@@ -127,8 +126,8 @@ NumPy CPU 快 560×–7,706×。CPU 上，warp-finufft 比 JAX CPU 快
 | jax-cpu | 57 | 18 | 5.22e-06 | 20 unsupported，7 skipped |
 | numpy-cpu | 28 | 28 | 0 | 56 skipped |
 
-所有 checked case 通过。single 精度使用 `eps=1e-3`，因为 FINUFFT CPU 在
-大型 1D single case 下可能拒绝更小容差；single 的最大误差反映了该选择。
+所有 checked case 通过。single 精度用 `eps=1e-3`，因 FINUFFT CPU 在大型 1D
+case 下会拒绝更小容差，故上表 single 最大误差偏大。
 
 ### 4.3 Stress
 
@@ -153,12 +152,9 @@ JAX CPU 和 NumPy 都因超过各自 pair-op 上限而跳过全部 stress case�
 
 ![ntrans scaling](figures/median_ms_vs_ntrans.png)
 
-图只绘制 `jax-cpu`、`warp-cpu`、`jax-gpu`、`warp-gpu` 四个 provider。NumPy
-CPU 不画入图中，因为它比 GPU 路径慢 1000×–7000×，会把其余曲线压平；表中与
-JSON 里仍保留包括 NumPy 在内的全部测量值。默认不丢任何点（`--max-ratio 0`），
-因此每条曲线都显示其全部有效 case。规模折线图与 compare 柱状图都使用对数
-y 轴，因为 jax-cpu 比 warp-gpu 最慢可达 ~1000×，线性坐标下会把 GPU 曲线压
-平。这里 JAX CPU 覆盖了完整的 K/Q/ntrans/eps 扫描（只有 stress case 被跳过）。
+图绘制 `jax-cpu`、`warp-cpu`、`jax-gpu`、`warp-gpu` 四个 provider，y 轴取
+对数、不丢任何点。NumPy 在表中、不画入图（远慢）；此处 JAX CPU 覆盖了完整
+的 K/Q/ntrans/eps 扫描（仅 stress 被跳过）。
 
 log-log 斜率：
 
@@ -174,32 +170,29 @@ log-log 斜率：
 并非单调，这个拟合值不应被当作真实 scaling 律。JAX CPU 在 Q 上平坦（斜率
 0.00），在 K 上次线性增长。
 
-warp GPU 的 K/Q 时间**不是线性**增长，在测量范围内是次线性；ntrans 也
-次线性。JAX GPU 接近平坦，主要受 dispatch 支配。warp CPU 的 ntrans 接近
-线性，K/Q 仍次线性。64× batch 在 warp GPU 上约 16.3×，在 warp CPU 上
-约 54×。
+warp GPU 时间在 K、Q、ntrans 上均**次线性**；JAX GPU 接近平坦（dispatch
+主导）。warp CPU 在 ntrans 上近线性、在 K/Q 上次线性。64× batch 在 warp GPU
+上约 16.3×、warp CPU 上约 54×。
 
 ### 4.5 CPU 路径
 
-FINUFFT CPU 使用 `nthreads=1`。CPU 对比见 4.1；排序为：
+FINUFFT CPU 使用 `nthreads=1`。仅 CPU 的排序为：
 
 ```text
 warp-cpu < jax-cpu ≈ numpy-cpu
 ```
 
-当前环境下 JAX CPU 在小 type-2/type-1 case 上比 NumPy 慢，但 type-3 比
-NumPy 快；这是 XLA/harness 现象，不是普遍结论。
+JAX CPU 在小 type-1/2 case 上比 NumPy 慢、在 type-3 上更快——这是
+XLA/harness 现象，不是普遍结论。
 
 ### 4.6 warp-finufft 为何最快：分阶段流水线剖析
 
-上面的墙钟时间说明了 warp 更快这个*结果*；要说明*原因*，我们对一个代表性
-case——`cmp_t2_2d_4k`（type-2，2D，K=Q=4096，16,777,216 对，五个 provider
-都有测量）——的流水线做分阶段计时。`benchmarks/profile_case.py` 在各 provider
-自己的环境里运行，在天然同步边界（host 调用 / 设备 sync / fetch）处对每个阶段
-计时；`benchmarks/plot_flow.py` 把五条流水线画成流程图。方框高度与
-`log10(1 + 阶段 ms)` 成正比，因此 0.035 ms 的 GPU kernel 和 868 ms 的
-direct-DFT 能同图显示；一次性 setup（makeplan / JIT 编译）用斜纹单独画出，
-*不计入* 每次调用总耗时。
+上面的时间说明了 warp 更快这个*结果*；要说明*原因*，我们对 `cmp_t2_2d_4k`
+（type-2 2D，K=Q=4096，16.8M 对）在五个 provider 上做分阶段计时。
+`profile_case.py` 在各 provider 环境里于同步边界（host 调用 / 设备 sync /
+fetch）处计时；`plot_flow.py` 把结果画成流程图。方框高度 ∝ `log10(1 + 阶段
+ms)`，故 0.035 ms 的 GPU kernel 与 868 ms 的 direct-DFT 能同图；一次性 setup
+（makeplan / JIT）用斜纹标出、*不计入* 每次调用合计。
 
 ![流水线流程与分阶段耗时](figures/flow_cmp_t2_2d_4k.png)
 
@@ -218,10 +211,10 @@ direct-DFT 能同图显示；一次性 setup（makeplan / JIT 编译）用斜纹
 
 图中三个差异解释了排名：
 
-1. **算法——O(K·Q) 对 O(K+Q)。** NumPy 没有 NUFFT：它先建一个
-   `Kx·Ky·Q` 的 phase buffer（50 ms），再做 direct DFT `exp + sum`（868 ms，
-   16.8M 次复数 MAC）。这一个绿色大方框就是 NumPy 慢 ~1000× 的原因。所有
-   NUFFT 方案（warp、jax）都改用 O(K+Q) 的工作量。
+1. **算法——O(K·Q) 对 O(K+Q)。** NumPy 没有 NUFFT：先建 `Kx·Ky·Q` 的 phase
+   buffer（50 ms），再做 direct DFT `exp + sum`（868 ms），属 O(K·Q)，因此比
+   四个 O(K+Q) 的 NUFFT provider 慢 300×–4,500×（16× pair 让 NumPy 慢 ~14×，
+   4096× pair 才让 NUFFT 慢 ~35×）。
 2. **硬件——GPU 对 CPU。** NUFFT 各 provider 中，GPU kernel 是最小的框
    （warp-gpu 0.035 ms、jax-gpu 0.097 ms），CPU 的较大（warp-cpu 0.31 ms、
    jax-cpu 0.73 ms）。
@@ -243,12 +236,11 @@ CPU NUFFT 的时间。
 最后的 host fetch，而 §4.1 的中位数在设备 sync 处截止（warp-gpu 这里
 0.205 ms 对那里 0.117 ms，jax-gpu 2.84 ms 对 3.01 ms）。
 
-关于 CPU NUFFT 框的说明：jax-finufft 和 warp-finufft 都链接同一套 FINUFFT
-CPU 库，图中 jax-cpu 按 `nthreads=1` 计时以和 warp-cpu 公平对比。而
-jax-finufft 的*默认*是 `nthreads=0`（Auto），在本机偏慢且有噪声——同一个 4k
-transform 在 Auto 下实测 12–340 ms/次（随线程数变化），`nthreads=1` 则稳定
-在 0.73 ms。§4.1 的基准用默认（Auto）跑 jax-cpu，所以那里 jax-cpu 的数字是
-Auto 线程值；流程图特意用 `nthreads=1` 做公平的单线程 CPU 对比。
+关于 CPU NUFFT 框的说明：两个引擎都链接同一套 FINUFFT CPU 库，图中 jax-cpu
+按 `nthreads=1` 计时以对齐 warp-cpu。而 jax-finufft 的*默认*是 `nthreads=0`
+（Auto），在本机偏慢且有噪声——同一个 4k transform 在 Auto 下实测 12–340
+ms/次、`nthreads=1` 稳定 0.73 ms——所以 §4.1 里的 jax-cpu 数字是 Auto 线程值，
+流程图则用 `nthreads=1` 做公平的单线程对比。
 
 再选一个更大的 case 可以看到差距进一步拉大。`cmp_t2_2d_65k`（同样 type-2 2D，
 K=Q=65536，4,294,967,296 对）超过了 NumPy 的 20M direct-DFT 上限，因此是四方
@@ -265,12 +257,10 @@ K=Q=65536，4,294,967,296 对）超过了 NumPy 的 20M direct-DFT 上限，因�
 
 （jax-cpu 同样按 `nthreads=1`，与 warp-cpu 公平对比。）
 
-规模增大后同样的效应成立，且 GPU 优势扩大。NUFFT 计算在 CPU 上从 ms 级涨到
-~5-8 ms（warp-cpu 0.31→4.7 ms、jax-cpu 0.73→8.3 ms），而 GPU kernel 保持在
-亚 ms（warp-gpu 0.035→0.079 ms、jax-gpu 0.097→0.116 ms）；jax-gpu 仍是
-dispatch 主导（2.66 ms XLA 对 0.116 ms kernel）。warp-gpu（0.36 ms）此时比
-warp-cpu 快 ~13×、比 jax-gpu 快 ~3×——在 4k 时还能反超 jax-gpu 的 CPU 路径，
-到此已追不上，所以规模一大，“快 GPU + 轻 dispatch” 的 warp-gpu 明显胜出。
+65k 下 CPU NUFFT 涨到 ~5–8 ms（warp-cpu 0.31→4.7、jax-cpu 0.73→8.3），GPU 仍
+平坦（warp-gpu 0.21→0.36、jax-gpu 2.84→3.09，后者是 ~2.7 ms 的 XLA dispatch
+下限）。warp-gpu（0.36 ms）此时比自身 CPU 引擎快 ~13×（4k 只有 ~1.6×）、比
+jax-gpu 快 ~8×——规模一大，“快 GPU + 最轻 dispatch” 的 warp-gpu 胜出。
 
 ## 5. 结论
 

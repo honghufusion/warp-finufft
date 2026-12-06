@@ -72,13 +72,11 @@ stress cases (≥1T pair-ops) are still skipped. JAX single precision is marked
 `unsupported` because `jax-finufft` 1.3.1 rejects `complex64` in this
 environment. Warp runs all cases.
 
-Case ids encode suite, transform type, dimension, and a size marker, for
-example `cmp_t2_2d_65k` = `compare` suite, type 2, 2D, `K=65536`. The `65k`
-suffix is **K (total modes)**, not Q. In several compare cases K and Q are
-both 65536, which makes the short name ambiguous; always read the `K` and `Q`
-columns rather than inferring Q from the id. Consistent with this, `scale_k_*`
-cases vary K at fixed Q, `scale_q_*` vary Q at fixed K, and `scale_b_*` vary
-`ntrans`.
+Case ids encode suite, type, dimension, and a size marker: `cmp_t2_2d_65k` is
+compare, type 2, 2D, `K=65536`. The `65k` suffix is **K (total modes)**, not Q;
+where K=Q the name is ambiguous, so read the `K`/`Q` columns, not the id.
+Likewise `scale_k_*` vary K at fixed Q, `scale_q_*` vary Q, and `scale_b_*`
+vary `ntrans`.
 
 Correctness is checked against the NumPy direct-DFT oracle when
 `K*Q*ntrans <= 20M`. Larger timed cases are marked `checked=false`.
@@ -117,8 +115,7 @@ measured, 560×–7,706× faster than NumPy CPU. On CPU, warp-finufft is
 cases.
 
 The compare charts below show the four non-NumPy providers on a log y-axis
-(NumPy is in the table above but omitted from the figure because it is an
-order of magnitude slower than the rest).
+(NumPy is in the table but omitted from the figure, being far slower).
 
 ![Compare latency](figures/compare_median_ms.png)
 
@@ -135,8 +132,8 @@ order of magnitude slower than the rest).
 | numpy-cpu | 28 | 28 | 0 | 56 skipped |
 
 All checked cases passed. Single precision uses `eps=1e-3` because FINUFFT CPU
-can reject smaller single-precision tolerances in the large 1D case; the
-larger single max error above reflects that choice.
+rejects smaller tolerances in the large 1D case, hence the larger single-
+precision error above.
 
 ### 4.3 Stress
 
@@ -162,15 +159,10 @@ caps).
 
 ![ntrans scaling](figures/median_ms_vs_ntrans.png)
 
-The figures plot the four providers `jax-cpu`, `warp-cpu`, `jax-gpu`, and
-`warp-gpu`. NumPy CPU is left out of the figures because it is 1000×–7000×
-slower than the GPU paths and would flatten the others; every measured value,
-including NumPy, is still in the tables and in the JSON. No points are dropped
-(`--max-ratio 0` by default), so each series shows all of its valid cases.
-Both the scaling line charts and the compare bar charts use a log y-axis,
-because jax-cpu is up to ~1000× slower than warp-gpu and would flatten the GPU
-curves on a linear scale. JAX CPU spans the full K/Q/ntrans/eps sweeps here
-(only its stress cases are skipped).
+The figures show the four providers `jax-cpu`, `warp-cpu`, `jax-gpu`,
+`warp-gpu` on a log y-axis, with no points dropped. NumPy is in the tables but
+omitted from the figures (it is far slower); jax-cpu spans the full
+K/Q/ntrans/eps sweeps here, only its stress cases being skipped.
 
 Log-log slopes:
 
@@ -186,36 +178,30 @@ slower unbatched `jax-finufft` path (~650 ms) while `ntrans>=2` uses a batched
 path (~25 ms); the sweep is not monotonic and the fit should not be read as a
 true scaling law. JAX CPU is flat in Q (slope 0.00) and grows sublinearly in K.
 
-Warp GPU time is **not linear** in K or Q: both are sublinear over the measured
-range, and ntrans is also sublinear. JAX GPU is almost flat because dispatch
-dominates. Warp CPU ntrans is close to linear, while its K/Q curves remain
-sublinear. A 64× batch costs about 16.3× on warp GPU and 54× on warp CPU.
+Warp GPU time is **sublinear** in K, Q, and ntrans; JAX GPU is nearly flat
+(dispatch-dominated). Warp CPU is near-linear in ntrans but sublinear in K/Q.
+A 64× batch costs ~16.3× on warp GPU and ~54× on warp CPU.
 
 ### 4.5 CPU path
 
-FINUFFT CPU uses `nthreads=1` here. The CPU comparison above is the direct
-five-provider view; the CPU-only provider ordering is:
+FINUFFT CPU uses `nthreads=1`. The CPU-only ordering is:
 
 ```text
 warp-cpu < jax-cpu ≈ numpy-cpu
 ```
 
-JAX CPU is slower than NumPy for small type-2/type-1 cases but faster for the
-type-3 case in this environment; this is an XLA/harness effect, not a general
-claim.
+JAX CPU is slower than NumPy on small type-1/2 cases but faster on type-3 — an
+XLA/harness effect, not a general claim.
 
 ### 4.6 Why warp-finufft is fastest: per-stage pipeline breakdown
 
-The wall-clock numbers above say *that* warp is faster; to say *why*, we
-profiled one representative case — `cmp_t2_2d_4k` (type-2, 2D, K=Q=4096,
-16,777,216 pairs), measured by all five providers — and split each provider's
-pipeline into stages. `benchmarks/profile_case.py` runs one provider in its own
-environment and times each stage at a natural synchronization boundary
-(host call / device sync / fetch); `benchmarks/plot_flow.py` renders the
-five pipelines as a flowchart. Box height is proportional to
-`log10(1 + stage ms)` so a 0.035 ms GPU kernel and an 868 ms direct-DFT sum
-sit on one figure; the one-time setup (makeplan / JIT compile) is shown
-separately, hatched, and is *not* part of the per-call total.
+The numbers above say *that* warp is faster; to say *why*, we profiled
+`cmp_t2_2d_4k` (type-2 2D, K=Q=4096, 16.8M pairs) across all five providers,
+splitting each pipeline into stages. `profile_case.py` times each stage at a
+sync boundary (host call / device sync / fetch) in that provider's environment;
+`plot_flow.py` renders the result. Box height ∝ `log10(1 + stage ms)`, so a
+0.035 ms GPU kernel and an 868 ms direct-DFT fit one figure; the one-time setup
+(makeplan / JIT) is hatched and excluded from the per-call total.
 
 ![Pipeline flow and per-stage time](figures/flow_cmp_t2_2d_4k.png)
 
@@ -234,11 +220,10 @@ fair single-thread comparison; see the note below on jax's default.)
 
 Three differences, visible in the boxes, explain the ranking:
 
-1. **Algorithm — O(K·Q) vs O(K+Q).** NumPy has no NUFFT; it builds a
-   `Kx·Ky·Q` phase buffer (50 ms) and does the direct DFT `exp + sum`
-   (868 ms, 16.8M complex MACs). That one green box is why NumPy is ~1000×
-   slower than everything else. Every NUFFT-based provider (warp, jax) does
-   the transform in O(K+Q) work instead.
+1. **Algorithm — O(K·Q) vs O(K+Q).** NumPy has no NUFFT: it builds a
+   `Kx·Ky·Q` phase buffer (50 ms) then a direct `exp + sum` (868 ms), i.e.
+   O(K·Q), so it is 300×–4,500× slower than the four O(K+Q) NUFFT providers
+   (16× more pairs costs NumPy ~14×, but 4096× more costs the NUFFT ~35×).
 2. **Hardware — GPU vs CPU.** Among the NUFFT providers, the GPU kernels are
    the smallest boxes (warp-gpu 0.035 ms, jax-gpu 0.097 ms) versus the CPU
    ones (warp-cpu 0.31 ms, jax-cpu 0.73 ms).
@@ -263,14 +248,12 @@ flow figure's total includes the final host fetch, whereas the §4.1 median
 stops at device sync (warp-gpu 0.205 ms here vs 0.117 ms there, jax-gpu 2.84
 ms vs 3.01 ms).
 
-A note on the CPU NUFFT boxes: jax-finufft and warp-finufft both link the same
-FINUFFT CPU library, and the figure profiles jax-cpu at `nthreads=1` to match
-warp-cpu. jax-finufft's *default* is `nthreads=0` (Auto), which is slow and
-noisy on this host — the identical 4k transform measured 12–340 ms/call under
-Auto (thread-count dependent) versus a stable 0.73 ms at `nthreads=1`. The
-§4.1 benchmark ran jax-cpu at the default (Auto), so those jax-cpu numbers are
-the Auto-threaded values; the flow figure deliberately uses `nthreads=1` for a
-fair single-thread CPU comparison.
+A note on the CPU NUFFT boxes: both engines link the same FINUFFT CPU library,
+and the figure profiles jax-cpu at `nthreads=1` to match warp-cpu. jax-finufft's
+*default* is `nthreads=0` (Auto), which is slow and noisy here — the same 4k
+transform measured 12–340 ms/call under Auto vs a stable 0.73 ms at
+`nthreads=1` — so the §4.1 jax-cpu numbers are Auto-threaded, while the flow
+figure uses `nthreads=1` for a fair single-thread comparison.
 
 A second, larger case shows the gap widening. `cmp_t2_2d_65k` (same type-2 2D,
 K=Q=65536, 4,294,967,296 pairs) is beyond NumPy's 20M direct-DFT cap, so it is
@@ -288,13 +271,11 @@ is the baseline):
 
 (jax-cpu again at `nthreads=1`, fair against warp-cpu.)
 
-As the size grows the same effects hold and the GPU advantage widens. The NUFFT
-compute scales from ms to ~5-8 ms on CPU (warp-cpu 0.31→4.7 ms, jax-cpu
-0.73→8.3 ms) while the GPU kernels stay sub-ms (warp-gpu 0.035→0.079 ms,
-jax-gpu 0.097→0.116 ms); jax-gpu remains dispatch-bound (2.66 ms XLA on a
-0.116 ms kernel). warp-gpu (0.36 ms) is now ~13× faster than warp-cpu and ~3×
-faster than jax-gpu — the CPU paths that beat jax-gpu at 4k can no longer keep
-up, so at scale the fast GPU + light-dispatch warp-gpu is clearly the winner.
+At 65k the CPU NUFFT grows to ~5–8 ms (warp-cpu 0.31→4.7, jax-cpu 0.73→8.3)
+while the GPUs stay flat (warp-gpu 0.21→0.36, jax-gpu 2.84→3.09 — a ~2.7 ms
+XLA-dispatch floor). warp-gpu (0.36 ms) is now ~13× faster than its own CPU
+engine (up from ~1.6× at 4k) and ~8× faster than jax-gpu: at scale, fast GPU +
+lightest dispatch wins.
 
 ## 5. Conclusions
 
