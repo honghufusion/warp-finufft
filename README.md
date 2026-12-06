@@ -213,7 +213,8 @@ print(wf.backend_info())
 
 The benchmark report is [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
 ([中文](benchmarks/REPORT.zh-CN.md)). It contains the harness commands and the
-Phase 7 study.
+Phase 7 study, including a per-stage pipeline flowchart (§4.6) that breaks down
+each provider's wall time and shows why warp-finufft is fastest.
 
 ```bash
 python benchmarks/run_warp_gpu.py --suite all --device 5 \

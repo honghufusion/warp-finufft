@@ -190,6 +190,88 @@ warp-cpu < jax-cpu ≈ numpy-cpu
 当前环境下 JAX CPU 在小 type-2/type-1 case 上比 NumPy 慢，但 type-3 比
 NumPy 快；这是 XLA/harness 现象，不是普遍结论。
 
+### 4.6 warp-finufft 为何最快：分阶段流水线剖析
+
+上面的墙钟时间说明了 warp 更快这个*结果*；要说明*原因*，我们对一个代表性
+case——`cmp_t2_2d_4k`（type-2，2D，K=Q=4096，16,777,216 对，五个 provider
+都有测量）——的流水线做分阶段计时。`benchmarks/profile_case.py` 在各 provider
+自己的环境里运行，在天然同步边界（host 调用 / 设备 sync / fetch）处对每个阶段
+计时；`benchmarks/plot_flow.py` 把五条流水线画成流程图。方框高度与
+`log10(1 + 阶段 ms)` 成正比，因此 0.035 ms 的 GPU kernel 和 868 ms 的
+direct-DFT 能同图显示；一次性 setup（makeplan / JIT 编译）用斜纹单独画出，
+*不计入* 每次调用总耗时。
+
+![流水线流程与分阶段耗时](figures/flow_cmp_t2_2d_4k.png)
+
+各阶段中位数（各 9 次调用）：
+
+| Provider | setup（一次性） | 每次调用各阶段（ms） | 每次调用合计 |
+|---|---|---|---:|
+| warp-gpu | makeplan 27.4 | host dispatch 0.111 · GPU NUFFT 0.035 · fetch 0.058 | 0.205 |
+| jax-gpu | JIT 编译 123 | XLA dispatch 2.55 · GPU NUFFT 0.097 · fetch 0.201 | 2.84 |
+| warp-cpu | makeplan 3.1 | CPU NUFFT 0.310 · fetch 0.010 | 0.32 |
+| jax-cpu | JIT 编译 15.7 | XLA + CPU NUFFT 0.731 · fetch 0.002 | 0.73 |
+| numpy-cpu | — | phase buffer 50.1 · direct DFT 868 | 918 |
+
+（两个 CPU NUFFT provider 都按 `nthreads=1` 计时，因此 CPU 框是公平的单线程
+对比；见下文关于 jax 默认线程数的说明。）
+
+图中三个差异解释了排名：
+
+1. **算法——O(K·Q) 对 O(K+Q)。** NumPy 没有 NUFFT：它先建一个
+   `Kx·Ky·Q` 的 phase buffer（50 ms），再做 direct DFT `exp + sum`（868 ms，
+   16.8M 次复数 MAC）。这一个绿色大方框就是 NumPy 慢 ~1000× 的原因。所有
+   NUFFT 方案（warp、jax）都改用 O(K+Q) 的工作量。
+2. **硬件——GPU 对 CPU。** NUFFT 各 provider 中，GPU kernel 是最小的框
+   （warp-gpu 0.035 ms、jax-gpu 0.097 ms），CPU 的较大（warp-cpu 0.31 ms、
+   jax-cpu 0.73 ms）。
+3. **开销——直调缓存 plan 对 XLA 封装。** warp 和 jax 调的是*同一套*
+   FINUFFT/cuFINUFFT kernel，但 warp 直接调缓存的 plan（指针 `setpts` +
+   `execute`），jax 则每次经 XLA typed-FFI custom call 调用。在 GPU 上这是
+   决定性因素：jax-gpu 在 0.097 ms 的 kernel 上花 **2.55 ms 的 XLA host
+   dispatch**（受 dispatch 支配），而 warp-gpu 只花 **0.111 ms**、kernel
+   0.035 ms——所以 warp-gpu（0.20 ms）尽管和 jax-gpu 都在 GPU 上跑 NUFFT，
+   仍快过 jax-gpu（2.8 ms）。在 CPU 上差距较小但形态相同：warp-cpu 0.31 ms
+   对 jax-cpu 0.73 ms（都是单线程 FINUFFT，jax 的 XLA 封装重 ~2.4×）。
+
+因此在 4k 上顺序为 warp-gpu（0.205）< warp-cpu（0.32）< jax-cpu（0.73）<
+jax-gpu（2.84）< numpy（918）ms；warp-gpu 最快，而且此处 warp-cpu 反超
+jax-gpu——因为 jax 的 GPU dispatch 开销（2.55 ms）超过了这个尺寸下单线程
+CPU NUFFT 的时间。
+
+除 jax-cpu 外，各 provider 的每次调用合计与 §4.1 一致；流程图里的合计包含
+最后的 host fetch，而 §4.1 的中位数在设备 sync 处截止（warp-gpu 这里
+0.205 ms 对那里 0.117 ms，jax-gpu 2.84 ms 对 3.01 ms）。
+
+关于 CPU NUFFT 框的说明：jax-finufft 和 warp-finufft 都链接同一套 FINUFFT
+CPU 库，图中 jax-cpu 按 `nthreads=1` 计时以和 warp-cpu 公平对比。而
+jax-finufft 的*默认*是 `nthreads=0`（Auto），在本机偏慢且有噪声——同一个 4k
+transform 在 Auto 下实测 12–340 ms/次（随线程数变化），`nthreads=1` 则稳定
+在 0.73 ms。§4.1 的基准用默认（Auto）跑 jax-cpu，所以那里 jax-cpu 的数字是
+Auto 线程值；流程图特意用 `nthreads=1` 做公平的单线程 CPU 对比。
+
+再选一个更大的 case 可以看到差距进一步拉大。`cmp_t2_2d_65k`（同样 type-2 2D，
+K=Q=65536，4,294,967,296 对）超过了 NumPy 的 20M direct-DFT 上限，因此是四方
+对比（去掉 NumPy；以四个 NUFFT provider 中最慢的 jax-cpu 为 baseline）：
+
+![流水线流程，大 case](figures/flow_cmp_t2_2d_65k.png)
+
+| Provider | setup（一次性） | 每次调用各阶段（ms） | 每次调用合计 |
+|---|---|---|---:|
+| warp-gpu | makeplan 50 | host dispatch 0.137 · GPU NUFFT 0.079 · fetch 0.145 | 0.36 |
+| jax-gpu | JIT 编译 158 | XLA dispatch 2.66 · GPU NUFFT 0.116 · fetch 0.322 | 3.09 |
+| warp-cpu | makeplan 3.9 | CPU NUFFT 4.72 · fetch 0.020 | 4.74 |
+| jax-cpu | JIT 编译 24.6 | XLA + CPU NUFFT 8.31 · fetch 0.005 | 8.32 |
+
+（jax-cpu 同样按 `nthreads=1`，与 warp-cpu 公平对比。）
+
+规模增大后同样的效应成立，且 GPU 优势扩大。NUFFT 计算在 CPU 上从 ms 级涨到
+~5-8 ms（warp-cpu 0.31→4.7 ms、jax-cpu 0.73→8.3 ms），而 GPU kernel 保持在
+亚 ms（warp-gpu 0.035→0.079 ms、jax-gpu 0.097→0.116 ms）；jax-gpu 仍是
+dispatch 主导（2.66 ms XLA 对 0.116 ms kernel）。warp-gpu（0.36 ms）此时比
+warp-cpu 快 ~13×、比 jax-gpu 快 ~3×——在 4k 时还能反超 jax-gpu 的 CPU 路径，
+到此已追不上，所以规模一大，“快 GPU + 轻 dispatch” 的 warp-gpu 明显胜出。
+
 ## 5. 结论
 
 - CUDA warp-finufft 在所有测量的共同 case 上最快。
@@ -226,11 +308,39 @@ python benchmarks/plot_results.py \
 每个命令在提供对应 provider 的 Python 环境中运行。绘图脚本只读取日期
 JSON。
 
+§4.6 的分阶段流水线图用同样方式生成（每行在各自环境里运行）：
+
+```bash
+python benchmarks/profile_case.py --provider numpy-cpu --case cmp_t2_2d_4k
+JAX_PLATFORMS=cpu \
+  python benchmarks/profile_case.py --provider jax-cpu --case cmp_t2_2d_4k
+CUDA_VISIBLE_DEVICES=5 \
+  python benchmarks/profile_case.py --provider jax-gpu --case cmp_t2_2d_4k
+python benchmarks/profile_case.py --provider warp-cpu --case cmp_t2_2d_4k
+CUDA_VISIBLE_DEVICES=5 \
+  python benchmarks/profile_case.py --provider warp-gpu --case cmp_t2_2d_4k
+python benchmarks/plot_flow.py --case cmp_t2_2d_4k
+
+# §4.6 大 case（四个 NUFFT provider；NumPy 跳过 >20M）
+JAX_PLATFORMS=cpu \
+  python benchmarks/profile_case.py --provider jax-cpu --case cmp_t2_2d_65k
+CUDA_VISIBLE_DEVICES=5 \
+  python benchmarks/profile_case.py --provider jax-gpu --case cmp_t2_2d_65k
+python benchmarks/profile_case.py --provider warp-cpu --case cmp_t2_2d_65k
+CUDA_VISIBLE_DEVICES=5 \
+  python benchmarks/profile_case.py --provider warp-gpu --case cmp_t2_2d_65k
+python benchmarks/plot_flow.py --case cmp_t2_2d_65k \
+  --providers warp-gpu,jax-gpu,warp-cpu,jax-cpu
+```
+
 ## 7. 注意事项
 
 - 本报告是 device 5 上的单 GPU 测量，不声称多 GPU 扩展性。
 - JAX GPU/CPU 来自 `desg` 环境；warp 来自 `wadeg` 环境。
 - 当前 `jax-finufft` 不支持 single，标记为 `unsupported`。
+- §4.1 基准里的 JAX CPU 用 jax-finufft 默认 `nthreads=0`（Auto），在本机偏慢
+  且有噪声（4k 下 12–340 ms/次，`nthreads=1` 稳定 0.73 ms）；§4.6 流程图用
+  `nthreads=1` 对 jax-cpu 计时，做公平的单线程 CPU 对比（见 §4.6）。
 - NumPy 跳过 20M 以上 case；JAX CPU 跳过 100B 以上（仅 stress 落在该范围）。
 - 不暴露的 plan 字段为 `null`；本报告的对比不包含 plan 拆分。
 - 并发多 GPU、stream、CUDA graph 和内存 profile 仍是后续工作。
@@ -238,13 +348,19 @@ JSON。
 ## 8. 原始数据
 
 - `benchmarks/results/results-2026-12-05.json`
+- `benchmarks/results/profile_cmp_t2_2d_4k.json` 与
+  `profile_cmp_t2_2d_65k.json`（每个 case 一个文件，含所有 provider 的分阶段
+  计时，即 §4.6 的数据）
 - `benchmarks/figures/median_ms_vs_{k,q,ntrans,eps}.png`
 - `benchmarks/figures/gpair_s_vs_{k,q,ntrans,eps}.png`
 - `benchmarks/figures/compare_median_ms.png`
 - `benchmarks/figures/compare_gpair_s.png`
+- `benchmarks/figures/flow_cmp_t2_2d_4k.png` 与 `flow_cmp_t2_2d_65k.png`
+  （§4.6 流水线剖析）
 
 ## 9. 变更记录
 
 | 日期 | 变更 |
 |---|---|
 | 2026-12-05 | 统一 benchmark 框架、五个 provider；图只画四个非 NumPy provider，compare 与规模图均用对数坐标（jax-cpu 重跑至 100B 上限） |
+| 2026-12-05 | 新增 §4.6 分阶段流水线流程图（`profile_case.py` / `plot_flow.py`），说明 warp-finufft 为何最快：`cmp_t2_2d_4k`（五个 provider）与 `cmp_t2_2d_65k`（四个 NUFFT provider） |
