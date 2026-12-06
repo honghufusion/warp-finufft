@@ -1,0 +1,124 @@
+{
+  "case": "cmp_t2_2d_4k",
+  "n_nufft_ops": 8192,
+  "n_pair_ops": 16777216,
+  "providers": {
+    "jax-cpu": {
+      "nthreads": 1,
+      "setup_label": "XLA JIT compile (one-time)",
+      "setup_ms": 15.681792050600052,
+      "stages": [
+        {
+          "color": "compute",
+          "label": "XLA dispatch + CPU NUFFT",
+          "ms": 0.7314253598451614,
+          "note": "CPU is synchronous inside call()"
+        },
+        {
+          "color": "datamove",
+          "label": "result fetch",
+          "ms": 0.0021457672119140625,
+          "note": "CPU, near 0"
+        }
+      ],
+      "total_ms": 0.7335711270570755
+    },
+    "jax-gpu": {
+      "setup_label": "XLA JIT compile (one-time)",
+      "setup_ms": 122.6257011294365,
+      "stages": [
+        {
+          "color": "dispatch",
+          "label": "XLA host dispatch",
+          "ms": 2.545105293393135,
+          "note": "Python -> XLA -> launch"
+        },
+        {
+          "color": "compute",
+          "label": "GPU NUFFT kernel",
+          "ms": 0.0971183180809021,
+          "note": "block_until_ready"
+        },
+        {
+          "color": "datamove",
+          "label": "result fetch",
+          "ms": 0.2006925642490387,
+          "note": "device -> host"
+        }
+      ],
+      "total_ms": 2.842916175723076
+    },
+    "numpy-cpu": {
+      "setup_label": "none (no plan, no compiler)",
+      "setup_ms": 0.0,
+      "stages": [
+        {
+          "color": "datamove",
+          "label": "build phase buffer",
+          "ms": 50.10461434721947,
+          "note": "Kx*Ky*Q floats"
+        },
+        {
+          "color": "compute",
+          "label": "direct DFT  exp + sum",
+          "ms": 868.0703174322844,
+          "note": "O(K*Q)"
+        }
+      ],
+      "total_ms": 918.1749317795038
+    },
+    "warp-cpu": {
+      "setup_label": "cuFINUFFT / FINUFFT makeplan (one-time, cached)",
+      "setup_ms": 3.086645156145096,
+      "stages": [
+        {
+          "color": "compute",
+          "label": "host dispatch + CPU NUFFT",
+          "ms": 0.31021982431411743,
+          "note": "FINUFFT CPU (sync inside call)"
+        },
+        {
+          "color": "datamove",
+          "label": "result fetch",
+          "ms": 0.009864568710327148,
+          "note": "CPU copy, near 0"
+        }
+      ],
+      "total_ms": 0.3200843930244446
+    },
+    "warp-gpu": {
+      "setup_label": "cuFINUFFT / FINUFFT makeplan (one-time, cached)",
+      "setup_ms": 27.365289628505707,
+      "stages": [
+        {
+          "color": "dispatch",
+          "label": "host dispatch + setpts + enqueue",
+          "ms": 0.11125393211841583,
+          "note": "cached plan, pointer setpts"
+        },
+        {
+          "color": "compute",
+          "label": "GPU NUFFT kernel",
+          "ms": 0.03531947731971741,
+          "note": "wp.synchronize"
+        },
+        {
+          "color": "datamove",
+          "label": "result fetch",
+          "ms": 0.05795620381832123,
+          "note": "device -> host"
+        }
+      ],
+      "total_ms": 0.20452961325645447
+    }
+  },
+  "schema_version": 1,
+  "workload": {
+    "dim": 2,
+    "dtype": "double",
+    "k": 4096,
+    "ntrans": 1,
+    "q": 4096,
+    "type": 2
+  }
+}
