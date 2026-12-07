@@ -168,7 +168,10 @@ pip install warp-finufft
 
 The Linux x86_64 wheels contain both the CUDA and CPU extension modules.
 The CUDA module needs a CUDA 12 runtime; install the optional `cuda12` extra
-to get the runtime from PyPI instead of a system CUDA installation:
+to get the runtime from PyPI instead of a system CUDA installation.  CUDA
+wheels target compute capability 8.9+ (Ada Lovelace and newer, e.g. RTX 40
+series, H100/H200, B100/B200, RTX 50 series, RTX PRO 6000 Blackwell;
+Blackwell additionally needs a CUDA 12.8+ runtime):
 
 ```bash
 pip install 'warp-finufft[cuda12]'

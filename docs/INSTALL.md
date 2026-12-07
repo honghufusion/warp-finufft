@@ -40,6 +40,13 @@ The `cuda12` extra installs `nvidia-cuda-runtime-cu12` and
 `nvidia-cufft-cu12`.  `warp_finufft` preloads those libraries before importing
 the CUDA extension, so `LD_LIBRARY_PATH` is not required.
 
+Supported GPUs: compute capability 8.9 and newer, i.e. Ada Lovelace and
+later (RTX 40 series, L4/L40, H100/H200, B100/B200, RTX 50 series,
+RTX PRO 6000 Blackwell).  Blackwell GPUs additionally require a CUDA 12.8+
+runtime.  The CUDA module is not compatible with older GPUs (Turing, Ampere,
+Volta): kernels fail at launch with a "no kernel image" error.  On such
+machines use a CPU device instead; the CPU module still works.
+
 ## Requirements for source builds
 
 - Python 3.12, 3.13, or 3.14

@@ -31,10 +31,13 @@ Linux aarch64 are not in the hosted wheel matrix; they can still be built from
 source.
 
 The Linux x86_64 wheels use
-`quay.io/manylinux_cuda/manylinux_2_28_x86_64_cuda12_9`, so the workflow does
-not install the CUDA toolkit inside the build container. `auditwheel` excludes
-`libcudart.so.12` and `libcufft.so.11`; users must provide a CUDA 12 runtime,
-either from the system or from the `cuda12` extra.
+`quay.io/manylinux_cuda/manylinux_2_28_x86_64_cuda12_9`. The `before-all`
+script installs `libcufft-devel-12-9` and `libcublas-devel-12-9` only if the
+image does not already provide the cuFFT/cuBLAS development headers and
+libraries. CMake explicitly requests the `cudart`, `cufft`, and `cublas`
+CUDAToolkit components. `auditwheel` excludes `libcudart.so.12` and
+`libcufft.so.11`; users must provide a CUDA 12 runtime, either from the system
+or from the `cuda12` extra.
 
 ## Workflow分工
 
@@ -127,7 +130,11 @@ Before publishing anything, run the `Wheels` workflow manually:
 1. Open `.github/workflows/wheels.yml` from the GitHub Actions tab.
 2. Run workflow on `main`.
 3. Set `publish` to `none`.
-4. Confirm that all wheel jobs and the sdist job succeed.
+4. For a fast build-only check, set `cuda_archs` to one or two target
+   architectures, for example `120` for RTX PRO 6000 Blackwell or `90;120`
+   for H100 + Blackwell.  Leave it empty for the full release architecture
+   list.
+5. Confirm that all wheel jobs and the sdist job succeed.
 
 This build uses an untagged development version and does **not** upload
 anything. Do not use branch dispatch with `publish=testpypi` or

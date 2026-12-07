@@ -52,12 +52,23 @@ def test_cibuildwheel_matrix():
     assert "macosx" in cibw["skip"]
     assert cibw["test-command"] == "pytest {project}/tests"
 
+    settings = cibw["config-settings"]
+    assert settings["cmake.define.WARP_FINUFFT_USE_CUDA"] == "ON"
+    assert settings["cmake.define.WARP_FINUFFT_USE_CPU"] == "ON"
+    # The release CUDA architecture list is owned by CMake so workflow
+    # dispatch can override it with CMAKE_CUDA_ARCHITECTURES for fast builds.
+    assert "cmake.define.CMAKE_CUDA_ARCHITECTURES" not in settings
+    cmake_text = (ROOT / "CMakeLists.txt").read_text()
+    assert 'set(CMAKE_CUDA_ARCHITECTURES "89;90;100;120")' in cmake_text
+
     linux = cibw["linux"]
     assert "cuda12_9" in linux["manylinux-x86_64-image"]
     assert "manylinux-aarch64-image" not in linux
+    assert linux["before-all"].endswith("scripts/cibw_before_all_cuda_math.sh")
     assert linux["repair-wheel-command"].startswith("auditwheel")
     assert "libcudart.so.12" in linux["repair-wheel-command"]
     assert "libcufft.so.11" in linux["repair-wheel-command"]
+    assert linux["environment"]["WARP_FINUFFT_REQUIRED_MODULES"] == "cuda,cpu"
 
 
 def test_docs_and_build_scripts_exist():
@@ -76,6 +87,7 @@ def test_docs_and_build_scripts_exist():
         "scripts/build_cpu_wheel.sh",
         "scripts/build_cuda_wheel.sh",
         "scripts/build_sdist.sh",
+        "scripts/cibw_before_all_cuda_math.sh",
         "examples/basic_cuda.py",
         "examples/basic_cpu.py",
         "examples/surface_nufft2.py",

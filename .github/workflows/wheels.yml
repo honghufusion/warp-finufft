@@ -15,6 +15,11 @@ on:
           - none
           - testpypi
           - pypi
+      cuda_archs:
+        description: "Optional CMAKE_CUDA_ARCHITECTURES override, e.g. 120 or 90;120"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -119,6 +124,7 @@ jobs:
         uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_BUILD: "${{ matrix.python }}-${{ matrix.platform }}"
+          CIBW_ENVIRONMENT: ${{ github.event.inputs.cuda_archs && format('CMAKE_CUDA_ARCHITECTURES={0}', github.event.inputs.cuda_archs) || '' }}
 
       - uses: actions/upload-artifact@v7
         with:

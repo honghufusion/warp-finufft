@@ -38,6 +38,12 @@ pip install 'warp-finufft[cuda12]'
 `warp_finufft` 在导入 CUDA 扩展前会预加载这些库，因此不需要设置
 `LD_LIBRARY_PATH`。
 
+支持的显卡：compute capability 8.9 及以上，即 Ada Lovelace 及更新的架构
+（RTX 40 系、L4/L40、H100/H200、B100/B200、RTX 50 系、RTX PRO 6000
+Blackwell）。Blackwell 显卡还需要 CUDA 12.8+ 运行时。CUDA 模块不兼容更老的
+显卡（Turing、Ampere、Volta）：kernel 在启动时会报 "no kernel image" 错误。
+在这类机器上请改用 CPU device，CPU 模块仍然可用。
+
 ## 源码构建依赖
 
 - Python 3.12、3.13 或 3.14

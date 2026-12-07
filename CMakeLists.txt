@@ -59,9 +59,30 @@ if(WARP_FINUFFT_USE_CUDA)
             "warp_finufft: WARP_FINUFFT_USE_CUDA=ON but no CUDA compiler was found. "
             "Install the CUDA toolkit or configure with -DWARP_FINUFFT_USE_CUDA=OFF.")
     endif()
+
+    if(NOT DEFINED CUDAToolkit_ROOT AND EXISTS "/usr/local/cuda")
+        set(CUDAToolkit_ROOT "/usr/local/cuda")
+    endif()
+
     enable_language(CUDA)
+    # cuFINUFFT links CUDA::cufft, and cuFFT may depend on cuBLAS.  Request
+    # the components explicitly so a toolkit without the required development
+    # files fails with a clear message instead of a later
+    # "CUDA::cufft not found" generator expression error.
+    find_package(CUDAToolkit REQUIRED COMPONENTS cudart cufft cublas)
+
+    if(NOT CMAKE_CUDA_ARCHITECTURES AND DEFINED ENV{CMAKE_CUDA_ARCHITECTURES})
+        set(CMAKE_CUDA_ARCHITECTURES "$ENV{CMAKE_CUDA_ARCHITECTURES}")
+    endif()
     if(NOT CMAKE_CUDA_ARCHITECTURES)
-        set(CMAKE_CUDA_ARCHITECTURES "native")
+        if(DEFINED ENV{CIBUILDWHEEL} AND "$ENV{CIBUILDWHEEL}" STREQUAL "1")
+            # Release wheel default: Ada Lovelace and newer (RTX 40 series,
+            # Hopper, Blackwell).  Override with CMAKE_CUDA_ARCHITECTURES for
+            # faster build-only validation, e.g. CMAKE_CUDA_ARCHITECTURES=120.
+            set(CMAKE_CUDA_ARCHITECTURES "89;90;100;120")
+        else()
+            set(CMAKE_CUDA_ARCHITECTURES "native")
+        endif()
     endif()
     message(STATUS "warp_finufft: CUDA architectures ${CMAKE_CUDA_ARCHITECTURES}")
     set(CMAKE_CUDA_SEPARABLE_COMPILATION ON)

@@ -105,21 +105,23 @@ version_file = "src/warp_finufft/_version.py"
 fallback_version = "0.0.0"
 
 [tool.cibuildwheel]
+# First release publishes Linux x86_64 wheels only.  Each wheel contains both
+# the CUDA and CPU extension modules.
 build = "cp312-manylinux_x86_64 cp313-manylinux_x86_64 cp314-manylinux_x86_64"
 skip = "pp* *-musllinux_* *-manylinux_i686 *-manylinux_aarch64 *-macosx_* *-win*"
 build-verbosity = 1
 test-command = "pytest {project}/tests"
 test-extras = "test"
-# Base configuration is CPU-only (DUCC0, no OpenMP).  The manylinux x86_64
-# override below turns CUDA on and builds the combined CPU + CUDA wheel.
-config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "OFF" }
+config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "ON" }
 
 [tool.cibuildwheel.linux]
-# x86_64 uses a CUDA 12.9 manylinux image so the workflow does not need to
-# install the CUDA toolkit inside the build container.
+# The CUDA 12.9 manylinux image provides the compiler/runtime base.  Some
+# images do not include the cuFFT/cuBLAS development packages required by
+# cuFINUFFT, so install them only if they are missing.
 manylinux-x86_64-image = "quay.io/manylinux_cuda/manylinux_2_28_x86_64_cuda12_9"
+before-all = "bash {package}/scripts/cibw_before_all_cuda_math.sh"
 repair-wheel-command = "auditwheel -v repair --exclude libcudart.so.12 --exclude libcufft.so.11 -w {dest_dir} {wheel}"
-environment = { PATH = "/usr/local/cuda/bin:$PATH", LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib" }
+environment = { PATH = "/usr/local/cuda/bin:$PATH", CUDAToolkit_ROOT = "/usr/local/cuda", LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib", WARP_FINUFFT_REQUIRED_MODULES = "cuda,cpu" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
