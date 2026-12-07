@@ -46,8 +46,23 @@ def test_backend_info_shape():
     assert "native" in info
     assert "cuda" in info
     assert "cpu" in info
+    assert "cuda_module" in info
+    assert "cpu_module" in info
+    assert isinstance(info["native"], bool)
     assert isinstance(info["cuda"], bool)
     assert isinstance(info["cpu"], bool)
+    assert isinstance(info["cuda_module"], bool)
+    assert isinstance(info["cpu_module"], bool)
+
+
+def test_native_extension_modules_are_independent():
+    from importlib.util import find_spec
+
+    info = wf.backend_info()
+    if info.get("cuda_module"):
+        assert find_spec("warp_finufft._warp_finufft_cuda") is not None
+    if info.get("cpu_module"):
+        assert find_spec("warp_finufft._warp_finufft_cpu") is not None
 
 
 def test_nufft_argument_validation():

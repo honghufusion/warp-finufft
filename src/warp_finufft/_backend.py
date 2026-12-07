@@ -1,31 +1,93 @@
 """Native backend dispatch for :mod:`warp_finufft`.
 
-The compiled module is optional at import time.  The numerical path uses
-cuFINUFFT when a CUDA extension is available and falls back to the direct-DFT
-reference otherwise.  Batch and broadcast metadata is computed without
-materialising arrays; pointer offsets are passed to the native plan.
+The package can ship two independent extension modules in the same wheel:
+
+* ``_warp_finufft_cuda`` -- cuFINUFFT / CUDA backend
+* ``_warp_finufft_cpu``  -- FINUFFT CPU backend
+
+Each module is optional at import time.  CUDA arrays use cuFINUFFT when the
+CUDA module is available; CPU arrays use FINUFFT when the CPU module is
+available; otherwise the direct-DFT reference is used.  Batch and broadcast
+metadata is computed without materialising arrays; pointer offsets are passed
+to the native plan.
 """
 
 from __future__ import annotations
 
 import os
-from importlib import import_module
-from typing import Any
-
 import threading
+from importlib import import_module
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
 from . import _reference, shapes
 from .options import Opts
 
+
+_cuda_native = None
+_cuda_native_import_error: ImportError | None = None
+_cpu_native = None
+_cpu_native_import_error: ImportError | None = None
+
 try:  # pragma: no cover - depends on the build
-    _native = import_module(f"{__package__}._warp_finufft")
+    _cuda_native = import_module(f"{__package__}._warp_finufft_cuda")
 except ImportError as exc:  # pragma: no cover - depends on the build
-    _native = None
-    _native_import_error: ImportError | None = exc
-else:
-    _native_import_error = None
+    _cuda_native_import_error = exc
+
+try:  # pragma: no cover - depends on the build
+    _cpu_native = import_module(f"{__package__}._warp_finufft_cpu")
+except ImportError as exc:  # pragma: no cover - depends on the build
+    _cpu_native_import_error = exc
+
+# ``_native`` is a lightweight view over whichever extension modules loaded.
+# It keeps the historical ``_backend._native.Plan`` / ``CpuPlan`` access path
+# working while the underlying modules remain independent.
+_native = SimpleNamespace()
+if _cuda_native is not None:
+    _native.Plan = _cuda_native.Plan
+    _native.cufinufft_version = _cuda_native.cufinufft_version
+if _cpu_native is not None:
+    _native.CpuPlan = _cpu_native.CpuPlan
+
+
+def _merged_backend_info() -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "name": "warp_finufft",
+        "native": _cuda_native is not None or _cpu_native is not None,
+        "cuda": False,
+        "cpu": False,
+        "cuda_module": _cuda_native is not None,
+        "cpu_module": _cpu_native is not None,
+    }
+    if _cuda_native is not None:
+        cuda_info = dict(_cuda_native.backend_info())
+        cuda_info.pop("name", None)
+        cuda_info.pop("backend", None)
+        info.update(cuda_info)
+    if _cpu_native is not None:
+        cpu_info = dict(_cpu_native.backend_info())
+        cpu_info.pop("name", None)
+        cpu_info.pop("backend", None)
+        info.update(cpu_info)
+    if _cuda_native is None and _cuda_native_import_error is not None:
+        info["cuda_error"] = str(_cuda_native_import_error)
+    if _cpu_native is None and _cpu_native_import_error is not None:
+        info["cpu_error"] = str(_cpu_native_import_error)
+    if not info["native"]:
+        info["error"] = (
+            "no native extension modules loaded; "
+            f"cuda_error={info.get('cuda_error', 'missing')!r}, "
+            f"cpu_error={info.get('cpu_error', 'missing')!r}"
+        )
+    return info
+
+
+_native.backend_info = _merged_backend_info
+_native_import_error = (
+    _cuda_native_import_error or _cpu_native_import_error
+)
 
 # The key includes stream/device because cuFINUFFT binds both at makeplan.
 _PLANS: dict[tuple[Any, ...], Any] = {}
@@ -39,7 +101,7 @@ _PROCESS_PID = os.getpid()
 
 
 def native_available() -> bool:
-    return _native is not None
+    return _cuda_native is not None or _cpu_native is not None
 
 
 def _check_process():
@@ -72,14 +134,6 @@ def _store_plan(cache, key, plan):
 
 
 def backend_info() -> dict[str, Any]:
-    if _native is None:
-        return {
-            "name": "warp_finufft",
-            "native": False,
-            "cuda": False,
-            "cpu": False,
-            "error": str(_native_import_error),
-        }
     return dict(_native.backend_info())
 
 
@@ -221,11 +275,12 @@ def _get_plan(
                 "Run one non-captured call before CUDA graph capture; "
                 "makeplan is not capture-safe."
             )
-        if _native is None:
+        if _cuda_native is None:
             raise ImportError(
-                "The compiled warp_finufft extension is not available. "
-                "Build the package with 'pip install -e .'."
-            ) from _native_import_error
+                "The CUDA warp_finufft extension is not available. "
+                "Build the package with WARP_FINUFFT_USE_CUDA=ON, or install "
+                "a CUDA wheel."
+            ) from _cuda_native_import_error
         native_modes = tuple(n_modes) if nufft_type == 3 else tuple(reversed(n_modes))
         plan = _native.Plan(
             int(nufft_type),
@@ -385,10 +440,10 @@ def _get_cpu_plan(nufft_type, dim, n_modes, ntrans, iflag, eps, single, opts):
         plan = _CPU_PLANS.get(key)
         if plan is not None:
             return plan
-        if _native is None or not hasattr(_native, "CpuPlan"):
+        if _cpu_native is None:
             raise ImportError(
                 "FINUFFT CPU backend is not available in this build."
-            ) from _native_import_error
+            ) from _cpu_native_import_error
         native_modes = tuple(n_modes) if nufft_type == 3 else tuple(reversed(n_modes))
         plan = _native.CpuPlan(
             int(nufft_type),

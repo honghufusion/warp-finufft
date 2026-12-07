@@ -14,7 +14,7 @@ def test_pyproject_metadata_and_cmake_defaults():
     assert "warp-lang" in " ".join(data["project"]["dependencies"])
     define = data["tool"]["scikit-build"]["cmake"]["define"]
     assert define["WARP_FINUFFT_USE_CUDA"] == "ON"
-    assert define["WARP_FINUFFT_USE_CPU"] == "OFF"
+    assert define["WARP_FINUFFT_USE_CPU"] == "ON"
 
 
 def test_docs_and_build_scripts_exist():

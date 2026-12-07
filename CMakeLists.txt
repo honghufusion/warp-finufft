@@ -8,14 +8,14 @@ message(STATUS "warp_finufft: source ${CMAKE_CURRENT_SOURCE_DIR}")
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
-option(WARP_FINUFFT_USE_CUDA "Build the CUDA/cuFINUFFT backend" ON)
-option(WARP_FINUFFT_USE_CPU "Build the FINUFFT CPU backend" OFF)
+option(WARP_FINUFFT_USE_CUDA "Build the CUDA/cuFINUFFT extension module" ON)
+option(WARP_FINUFFT_USE_CPU "Build the FINUFFT CPU extension module" ON)
 option(WARP_FINUFFT_BUILD_TESTS "Build native test executables" OFF)
 option(WARP_FINUFFT_USE_OPENMP "Enable OpenMP for FINUFFT CPU code" ON)
 
-# The default wheel is CUDA-only so it does not pull in FFTW.  CPU FINUFFT is
-# an optional backend; when it is off, the Python layer falls back to the
-# direct-DFT oracle.  See docs/TASKS.md.
+# Both extension modules may be built into the same wheel.  They are separate
+# Python modules so a missing CUDA runtime does not prevent the CPU module
+# from loading.  See docs/INSTALL.md.
 set(FINUFFT_USE_CPU ${WARP_FINUFFT_USE_CPU} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_CUDA ${WARP_FINUFFT_USE_CUDA} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_OPENMP ${WARP_FINUFFT_USE_OPENMP} CACHE BOOL "" FORCE)
@@ -60,42 +60,61 @@ endif()
 add_subdirectory("${_finufft_dir}" "${CMAKE_CURRENT_BINARY_DIR}/finufft")
 
 # ---------------------------------------------------------------------------
-# Python extension
+# Python extensions
 # ---------------------------------------------------------------------------
 find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
 find_package(nanobind CONFIG REQUIRED)
 
-set(_warp_finufft_sources csrc/bindings.cpp)
-if(WARP_FINUFFT_USE_CUDA)
-    list(APPEND _warp_finufft_sources csrc/cufinufft_wrapper.cc csrc/plan.cc)
-endif()
-if(WARP_FINUFFT_USE_CPU)
-    list(APPEND _warp_finufft_sources csrc/finufft_wrapper.cc csrc/cpu_plan.cc)
-endif()
-
-nanobind_add_module(_warp_finufft ${_warp_finufft_sources})
-
-target_include_directories(_warp_finufft PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/csrc"
-    "${_finufft_dir}/include"
-)
-
-target_compile_definitions(_warp_finufft PRIVATE
+set(_common_compile_definitions
     WARP_FINUFFT_VERSION="${PROJECT_VERSION}"
     WARP_FINUFFT_FINUFFT_VERSION="2.6.0"
 )
 
 if(WARP_FINUFFT_USE_CUDA)
-    target_compile_definitions(_warp_finufft PRIVATE WARP_FINUFFT_HAVE_CUDA=1)
-    target_link_libraries(_warp_finufft PRIVATE cufinufft)
+    nanobind_add_module(_warp_finufft_cuda
+        csrc/bindings.cpp
+        csrc/module_cuda.cpp
+        csrc/cufinufft_wrapper.cc
+        csrc/plan.cc
+    )
+
+    target_include_directories(_warp_finufft_cuda PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/csrc"
+        "${_finufft_dir}/include"
+    )
+    target_compile_definitions(_warp_finufft_cuda PRIVATE
+        ${_common_compile_definitions}
+        WARP_FINUFFT_HAVE_CUDA=1
+    )
+    target_link_libraries(_warp_finufft_cuda PRIVATE cufinufft)
+    install(TARGETS _warp_finufft_cuda LIBRARY DESTINATION .)
 endif()
 
 if(WARP_FINUFFT_USE_CPU)
-    target_compile_definitions(_warp_finufft PRIVATE WARP_FINUFFT_HAVE_CPU=1)
-    target_link_libraries(_warp_finufft PRIVATE finufft)
+    nanobind_add_module(_warp_finufft_cpu
+        csrc/bindings.cpp
+        csrc/module_cpu.cpp
+        csrc/finufft_wrapper.cc
+        csrc/cpu_plan.cc
+    )
+
+    target_include_directories(_warp_finufft_cpu PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/csrc"
+        "${_finufft_dir}/include"
+    )
+    target_compile_definitions(_warp_finufft_cpu PRIVATE
+        ${_common_compile_definitions}
+        WARP_FINUFFT_HAVE_CPU=1
+    )
+    target_link_libraries(_warp_finufft_cpu PRIVATE finufft)
+    install(TARGETS _warp_finufft_cpu LIBRARY DESTINATION .)
 endif()
 
-install(TARGETS _warp_finufft LIBRARY DESTINATION .)
+if(NOT WARP_FINUFFT_USE_CUDA AND NOT WARP_FINUFFT_USE_CPU)
+    message(WARNING
+        "warp_finufft: both WARP_FINUFFT_USE_CUDA and WARP_FINUFFT_USE_CPU are "
+        "OFF; the Python package will use the direct-DFT fallback only.")
+endif()
 
 if(WARP_FINUFFT_BUILD_TESTS)
     enable_testing()
