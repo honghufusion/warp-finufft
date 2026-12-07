@@ -10,13 +10,14 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: release preparation.**
-> The jax-finufft-compatible API, CUDA cuFINUFFT backend, optional FINUFFT CPU
-> backend, direct-DFT fallback, plan caching, CUDA graph capture, explicit
-> JVP/VJP, benchmarks, and PyPI release automation are implemented. The native
+> **Status: alpha.**
+> The jax-finufft-compatible API (`nufft1`, `nufft2`, `nufft3`), CUDA
+> cuFINUFFT backend, FINUFFT CPU backend, direct-DFT fallback, plan caching,
+> CUDA graph capture, and explicit JVP/VJP are implemented, and wheels are
+> available on PyPI. Point-coordinate VJPs are not implemented yet. The native
 > backend is split into `_warp_finufft_cuda` and `_warp_finufft_cpu` extension
 > modules so both can ship in the same wheel without blocking each other; see
-> [`docs/TASKS.md`](docs/TASKS.md) and [`RELEASING.md`](RELEASING.md).
+> [`docs/TASKS.md`](docs/TASKS.md) for the roadmap.
 
 ## Why
 
@@ -90,7 +91,7 @@ c = wf.nufft2(f, x, eps=1e-9)
 ## Layout
 
 ```text
-warp-finufft-v0.0.1-dev.git/
+warp-finufft.git/
 ├── CMakeLists.txt          # nanobind extensions + vendored FINUFFT
 ├── pyproject.toml          # scikit-build-core + cibuildwheel configuration
 ├── RELEASING.md            # PyPI release checklist
@@ -160,7 +161,7 @@ warp-finufft-v0.0.1-dev.git/
 
 ## Install
 
-Once a release is published, install the binary from PyPI:
+Install the binary from PyPI:
 
 ```bash
 pip install warp-finufft
@@ -203,7 +204,7 @@ Prerequisites:
 
 ```bash
 git clone --recursive <this-repo>
-cd warp-finufft-v0.0.1-dev.git
+cd warp-finufft.git
 
 # Editable install; scikit-build-core invokes CMake and nanobind.
 # The default builds both _warp_finufft_cuda and _warp_finufft_cpu.
@@ -240,7 +241,7 @@ print(wf.backend_info())
 
 The benchmark report is [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
 ([中文](benchmarks/REPORT.zh-CN.md)). It contains the harness commands and the
-Phase 7 study, including a per-stage pipeline flowchart (§4.6) that breaks down
+benchmark study, including a per-stage pipeline flowchart (§4.6) that breaks down
 each provider's wall time and shows why warp-finufft is fastest.
 
 ```bash
@@ -251,6 +252,10 @@ python benchmarks/run_warp_cpu.py --suite all \
 python benchmarks/plot_results.py --exclude-providers numpy-cpu \
   --max-ratio 0
 ```
+
+<img src="benchmarks/figures/flow_cmp_t2_2d_65k.png"
+     alt="flow_cmp_t2_2d_65k"
+     width="550">
 
 ## Release
 

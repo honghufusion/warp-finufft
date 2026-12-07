@@ -26,7 +26,6 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: C++",
     "Operating System :: POSIX :: Linux",
-    "Operating System :: MacOS",
     "Environment :: GPU :: NVIDIA CUDA :: 12",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
@@ -46,7 +45,7 @@ cuda12 = [
 
 [project.urls]
 Homepage = "https://github.com/shmilee/warp-finufft"
-Upstream-jax = "https://github.com/flatironinstitute/jax-finufft"
+Upstream-jax-finufft = "https://github.com/flatironinstitute/jax-finufft"
 Upstream-finufft = "https://github.com/flatironinstitute/finufft"
 
 [[tool.dynamic-metadata]]
