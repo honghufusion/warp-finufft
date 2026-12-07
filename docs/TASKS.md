@@ -388,6 +388,59 @@ All correctness cases passed. The full results, caveats, and commands are in
 
 ---
 
+## Phase 8 — PyPI release automation
+
+**Goal:** publish a source distribution and a Python 3.12/3.13/3.14 wheel
+matrix from `v*` tags, using the same tag-driven cibuildwheel + trusted
+publisher pattern as `jax-finufft`, with a combined CPU + CUDA wheel on
+Linux x86_64.
+
+- [x] Split the native backend into `_warp_finufft_cuda` and
+      `_warp_finufft_cpu` extension modules so one wheel can contain both
+      backends and a missing CUDA runtime does not block the CPU module
+- [x] Merge the two modules in `warp_finufft._backend` and expose
+      `cuda_module` / `cpu_module` in `backend_info()`
+- [x] Preload `nvidia-cuda-runtime-cu12` / `nvidia-cufft-cu12` from the
+      optional `cuda12` extra before importing the CUDA module
+- [x] Switch to `setuptools-scm` dynamic versions from `v*` tags
+- [x] Make the sdist self-contained by explicitly including the build-relevant
+      subset of `vendor/finufft`
+- [x] Add `[tool.cibuildwheel]` configuration for cp312-cp314, manylinux
+      x86_64/aarch64, and macOS arm64
+- [x] Configure the Linux x86_64 combined wheel: CUDA 12.9,
+      `CMAKE_CUDA_ARCHITECTURES=all`, DUCC0 CPU backend, no OpenMP, and
+      `auditwheel` exclusions for `libcudart.so.12` / `libcufft.so.11`
+- [x] Add `.github/workflows/wheels.yml` with wheel matrix, sdist build,
+      TestPyPI/PyPI dispatch, and OIDC trusted publishing
+- [x] Update `.github/workflows/ci.yml` for CPU 3.12/3.13/3.14 and a
+      clean-room sdist install
+- [x] Add `RELEASING.md` and update install/compatibility documentation
+
+**Acceptance**
+
+- A tag builds nine wheels (3 Python × 3 platforms) and one sdist.
+- The Linux x86_64 wheel contains both extension modules; the aarch64 and
+  macOS wheels contain the CPU module only.
+- The sdist installs without `.git` or submodule checkout.
+- Publishing happens only from tags or explicit workflow dispatch and uses
+  OIDC, not a stored PyPI token.
+
+**Validation record (local, 2026-12-07)**
+
+- Combined CPU + CUDA wheel on Python 3.14: 131 passed.
+- CPU-only FFTW wheel: 88 passed, 39 CUDA tests skipped.
+- CPU-only DUCC0 wheel: 88 passed, 39 CUDA tests skipped.
+- CUDA-only wheel: 120 passed, 11 CPU-FINUFFT tests skipped.
+- Clean-room sdist install without `.git`: CPU-only build succeeded and the
+  installed package reported `cpu=True`, `cuda=False`.
+- `cibuildwheel --print-build-identifiers` selects cp312/cp313/cp314 for the
+  current platform and no free-threaded identifiers.
+
+The GitHub Actions matrix still needs to run on the hosted runners before the
+first tag.
+
+---
+
 ## Key risks
 
 1. **Stream is bound at plan creation**

@@ -29,13 +29,15 @@ option(WARP_FINUFFT_USE_CUDA "Build the CUDA/cuFINUFFT extension module" ON)
 option(WARP_FINUFFT_USE_CPU "Build the FINUFFT CPU extension module" ON)
 option(WARP_FINUFFT_BUILD_TESTS "Build native test executables" OFF)
 option(WARP_FINUFFT_USE_OPENMP "Enable OpenMP for FINUFFT CPU code" ON)
+option(WARP_FINUFFT_USE_DUCC0 "Use DUCC0 instead of FFTW for CPU FFTs" OFF)
 
 # Both extension modules may be built into the same wheel.  They are separate
 # Python modules so a missing CUDA runtime does not prevent the CPU module
-# from loading.  See docs/INSTALL.md.
+# from loading.  See docs/INSTALL.md and docs/RELEASING.md.
 set(FINUFFT_USE_CPU ${WARP_FINUFFT_USE_CPU} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_CUDA ${WARP_FINUFFT_USE_CUDA} CACHE BOOL "" FORCE)
 set(FINUFFT_USE_OPENMP ${WARP_FINUFFT_USE_OPENMP} CACHE BOOL "" FORCE)
+set(FINUFFT_USE_DUCC0 ${WARP_FINUFFT_USE_DUCC0} CACHE BOOL "" FORCE)
 set(FINUFFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FINUFFT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(FINUFFT_BUILD_FORTRAN OFF CACHE BOOL "" FORCE)
@@ -79,7 +81,7 @@ add_subdirectory("${_finufft_dir}" "${CMAKE_CURRENT_BINARY_DIR}/finufft")
 # ---------------------------------------------------------------------------
 # Python extensions
 # ---------------------------------------------------------------------------
-find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
+find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
 find_package(nanobind CONFIG REQUIRED)
 
 set(_common_compile_definitions

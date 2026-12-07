@@ -9,10 +9,12 @@ the NUFFT algorithm.
 user code
   └── warp_finufft.nufft1/2/3          Python API, aligned with jax-finufft
         └── warp_finufft._backend      native / fallback dispatch
-              └── _warp_finufft        nanobind C++ extension
-                    └── cufinufft      FINUFFT 2.6.0 CUDA backend
-                          ├── spread / interp CUDA kernels
-                          └── cuFFT (oversampled FFT)
+              ├── _warp_finufft_cuda   optional nanobind CUDA extension
+              │     └── cufinufft      FINUFFT 2.6.0 CUDA backend
+              │           ├── spread / interp CUDA kernels
+              │           └── cuFFT (oversampled FFT)
+              └── _warp_finufft_cpu    optional nanobind CPU extension
+                    └── finufft        FINUFFT 2.6.0 CPU backend (FFTW or DUCC0)
 ```
 
 Design principles:

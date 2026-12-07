@@ -1,20 +1,57 @@
 # 安装与 wheel 变体
 
-`warp-finufft` 只构建一个 Python 扩展，但 native 后端在 CMake 配置时选择。
-默认是 CUDA wheel；CPU FINUFFT 后端和零依赖 direct-DFT fallback 是独立选项。
+`warp-finufft` 构建两个可选的 Python 扩展模块：
 
-## 依赖
+* `_warp_finufft_cuda` —— CUDA / cuFINUFFT 后端
+* `_warp_finufft_cpu`  —— FINUFFT CPU 后端
 
-- Python >= 3.10
-- `warp-lang >= 1.17`（已测试 1.19）
+同一个 wheel 可以同时包含这两个模块。CUDA 数组走 cuFINUFFT，CPU 数组走
+FINUFFT；当对应 native 模块无法加载时，使用 `warp_finufft._reference` 的
+direct-DFT fallback。
+
+## 已发布的 wheel
+
+首发支持 Python 3.12、3.13、3.14：
+
+| 平台 | 内容 | 说明 |
+|---|---|---|
+| Linux x86_64 `manylinux_2_28` | `_warp_finufft_cuda` + `_warp_finufft_cpu` | CUDA 模块需要 CUDA 12 运行库；CPU 模块使用 DUCC0 |
+| Linux aarch64 `manylinux_2_28` | `_warp_finufft_cpu` | DUCC0 CPU 后端 |
+| macOS arm64 | `_warp_finufft_cpu` | DUCC0 CPU 后端 |
+| 源码分发 | 完整 `vendor/finufft` | 可从源码构建任意组合 |
+
+首发不包含 free-threaded Python、PyPy、musllinux、Windows 和 CUDA 13。
+
+安装默认二进制：
+
+```bash
+pip install warp-finufft
+```
+
+在 Linux x86_64 上，CUDA 模块需要 CUDA 12 运行库。可以使用系统 CUDA 12，
+也可以从 PyPI 安装运行库：
+
+```bash
+pip install 'warp-finufft[cuda12]'
+```
+
+`cuda12` extra 会安装 `nvidia-cuda-runtime-cu12` 和 `nvidia-cufft-cu12`。
+`warp_finufft` 在导入 CUDA 扩展前会预加载这些库，因此不需要设置
+`LD_LIBRARY_PATH`。
+
+## 源码构建依赖
+
+- Python 3.12、3.13 或 3.14
+- `warp-lang >= 1.19`
 - CMake >= 3.24
 - nanobind >= 2.9
 - scikit-build-core >= 0.11
-- CUDA 后端需要 CUDA toolkit
-- 可选 CPU FINUFFT 后端需要 FFTW3 开发库
+- setuptools-scm >= 8
+- CUDA 后端需要 CUDA toolkit 12.x
+- CPU 后端需要 FFTW3 开发库 **或** DUCC0
 - C++17 编译器
 
-## CUDA wheel（默认）
+## CPU + CUDA 合并构建（默认）
 
 ```bash
 git submodule update --init --recursive
@@ -25,27 +62,34 @@ pip install -e '.[test]'
 
 ```cmake
 WARP_FINUFFT_USE_CUDA=ON
-WARP_FINUFFT_USE_CPU=OFF
+WARP_FINUFFT_USE_CPU=ON
 ```
 
-`libcufinufft.a` 从 vendored FINUFFT 子模块构建，并静态链接进
-`_warp_finufft`。wheel 不需要额外的 `libcufinufft.so`。
+CUDA 后端从 vendored FINUFFT 子模块构建。CPU 后端默认使用 FFTW；设置
+`WARP_FINUFFT_USE_DUCC0=ON` 可改用 DUCC0，避免 GPL FFTW 依赖。
 
-构建可分发 wheel：
+构建可分发的合并 wheel：
 
 ```bash
-./scripts/build_cuda_wheel.sh
+./scripts/build_wheel.sh
 ```
 
-输出在 `dist/`。CUDA 12.x 是已测试版本；CUDA 13 尚未验证。
-
-## 带 FINUFFT 的 CPU wheel
+构建标准源码包：
 
 ```bash
-sudo apt-get install libfftw3-dev   # 或提供其他 FFTW3
+./scripts/build_sdist.sh
+```
+
+发布 wheel 时应显式设置 `CMAKE_CUDA_ARCHITECTURES`（PyPI 构建使用 `all`），
+不要使用 `native`。
+
+## CPU-only 构建
+
+```bash
 pip install -e '.[test]' \
   -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+  -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON
 ```
 
 或：
@@ -54,18 +98,28 @@ pip install -e '.[test]' \
 ./scripts/build_cpu_wheel.sh
 ```
 
-这会加入 `libfinufft` 并链接 FFTW3（`fftw3`、`fftw3f`，可选 OpenMP 变体）。
-FFTW3 是 GPLv2+；发布 wheel 前要确认分发影响。构建时可用
-`FINUFFT_USE_DUCC0=ON` 替代 FFTW3。
+CPU wheel 使用 DUCC0，因此不打包也不依赖 FFTW。发布 wheel 默认关闭 OpenMP；
+如果需要本地多线程 CPU 构建，可打开 `WARP_FINUFFT_USE_OPENMP=ON`，前提是平台
+提供 OpenMP 运行库。
 
-CPU 和 CUDA wheel 分开，避免 CUDA 用户被迫安装 FFTW。两者的 Python API
-完全相同。
+## CUDA-only 构建
 
-## 无 FINUFFT 的 CPU
+```bash
+pip install -e '.[test]' \
+  -C cmake.define.WARP_FINUFFT_USE_CUDA=ON \
+  -C cmake.define.WARP_FINUFFT_USE_CPU=OFF
+```
 
-如果 `WARP_FINUFFT_USE_CPU=OFF`（或扩展没有 CPU 后端），CPU 数组使用
-`warp_finufft._reference` 的 direct-DFT fallback。它没有额外 native 依赖，
-是精确的，但复杂度为 O(KQ)。device 分派是自动的：
+或：
+
+```bash
+./scripts/build_cuda_wheel.sh
+```
+
+## direct-DFT fallback
+
+如果两个 native 模块都不可用，CPU 和 CUDA 数组都会走 direct-DFT fallback。
+它精确但复杂度为 O(KQ)，只适合小问题或缺少对应 native 后端的机器：
 
 ```python
 import warp as wp
@@ -73,10 +127,8 @@ import warp_finufft as wf
 
 x = wp.array(points, dtype=wp.float64, device="cpu")
 f = wp.array(coefficients, dtype=wp.vec2d, device="cpu")
-out = wf.nufft2(f, x)          # 有 CPU FINUFFT 就用，否则 direct DFT
+out = wf.nufft2(f, x)  # 有 CPU FINUFFT 就用，否则 direct DFT
 ```
-
-`wf.backend_info()` 返回 `{"cuda": bool, "cpu": bool, ...}`，应用可以显式选择。
 
 ## 运行时检查
 
@@ -85,11 +137,22 @@ import warp_finufft as wf
 print(wf.backend_info())
 ```
 
-CPU-only 构建中 `cuda=False`；CUDA 构建没有 CPU 后端时 `cpu=False`。缺失后端
-会走 fallback，而不是 import 时崩溃。
+关键字段：
+
+* `cuda_module` —— `_warp_finufft_cuda` 是否成功加载
+* `cpu_module`  —— `_warp_finufft_cpu` 是否成功加载
+* `cuda` —— 当前是否能看到 CUDA 设备
+* `cpu` —— CPU FINUFFT 后端是否可用
+* `cuda_error` / `cpu_error` —— 模块加载或驱动错误（如存在）
+
+缺失模块会走 fallback，而不是在 import 时崩溃。在没有 CUDA 运行库的机器上，
+`cuda_module` 为 `False`，但 `cpu_module` 仍然可以是 `True`。
 
 ## CI
 
-`.github/workflows/ci.yml` 在 Linux 上跑 CPU 构建/测试路径。CUDA wheel
-构建较重且需要匹配的 toolkit；在 CUDA 构建机或 self-hosted GPU runner 上使用
-`scripts/build_cuda_wheel.sh`。
+* `.github/workflows/ci.yml` 在 Linux 和 macOS 上构建 CPU-only DUCC0 路径，
+  并做 clean-room sdist 安装。
+* `.github/workflows/wheels.yml` 用 `cibuildwheel` 构建发布 wheel 矩阵，并在
+  `v*` tag 时上传 PyPI。
+
+打 tag 前应在 GPU 主机上完整验证 CUDA 正确性；见 `RELEASING.md`。

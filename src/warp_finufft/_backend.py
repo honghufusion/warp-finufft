@@ -14,9 +14,12 @@ to the native plan.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import threading
 from importlib import import_module
+from importlib.util import find_spec
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,10 +29,47 @@ from . import _reference, shapes
 from .options import Opts
 
 
+def _preload_cuda_runtime() -> None:
+    """Load CUDA runtime libraries from ``nvidia`` pip packages if present.
+
+    The CUDA extension is linked against ``libcudart.so.12`` and
+    ``libcufft.so.11``.  Those libraries are not bundled in the wheel; they can
+    come from a system CUDA installation or from the optional ``cuda12`` extra.
+    Preloading them with ``RTLD_GLOBAL`` makes the second module importable
+    without requiring the user to set ``LD_LIBRARY_PATH``.
+    """
+    if os.name != "posix":
+        return
+    candidates = (
+        ("nvidia.cuda_runtime", ("libcudart.so.12",)),
+        ("nvidia.cufft", ("libcufft.so.11",)),
+    )
+    for module_name, libraries in candidates:
+        try:
+            spec = find_spec(module_name)
+        except (ImportError, ValueError):
+            spec = None
+        if spec is None or spec.origin is None:
+            continue
+        root = Path(spec.origin).resolve().parent
+        for library in libraries:
+            library_path = root / "lib" / library
+            if not library_path.exists():
+                continue
+            try:
+                ctypes.CDLL(str(library_path), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                # The system may already provide the library, or the driver may
+                # be missing.  Let the normal import below report the error.
+                pass
+
+
 _cuda_native = None
 _cuda_native_import_error: ImportError | None = None
 _cpu_native = None
 _cpu_native_import_error: ImportError | None = None
+
+_preload_cuda_runtime()
 
 try:  # pragma: no cover - depends on the build
     _cuda_native = import_module(f"{__package__}._warp_finufft_cuda")

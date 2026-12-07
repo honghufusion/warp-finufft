@@ -10,10 +10,12 @@ English version: [`DESIGN.md`](DESIGN.md).
 用户代码
   └── warp_finufft.nufft1/2/3          Python API，签名对齐 jax-finufft
         └── warp_finufft._backend      native / fallback 分派
-              └── _warp_finufft        nanobind C++ 扩展
-                    └── cufinufft      FINUFFT 2.6.0 的 CUDA 后端
-                          ├── spread / interp CUDA kernels
-                          └── cuFFT（oversampled FFT）
+              ├── _warp_finufft_cuda   可选 nanobind CUDA 扩展
+              │     └── cufinufft      FINUFFT 2.6.0 的 CUDA 后端
+              │           ├── spread / interp CUDA kernels
+              │           └── cuFFT（oversampled FFT）
+              └── _warp_finufft_cpu    可选 nanobind CPU 扩展
+                    └── finufft        FINUFFT 2.6.0 的 CPU 后端（FFTW 或 DUCC0）
 ```
 
 设计原则：

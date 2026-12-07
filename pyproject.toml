@@ -10,23 +10,29 @@ build-backend = "scikit_build_core.build"
 name = "warp-finufft"
 description = "Warp bindings for the Flatiron Institute Nonuniform Fast Fourier Transform library"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [
     { name = "warp-finufft contributors" },
 ]
 keywords = ["nufft", "finufft", "cufinufft", "warp", "cuda", "fft"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: C++",
     "Programming Language :: CUDA",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Environment :: GPU :: NVIDIA CUDA :: 12",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 dependencies = [
-    "warp-lang>=1.17",
+    "warp-lang>=1.19",
     "numpy>=1.24",
 ]
 dynamic = ["version"]
@@ -34,6 +40,10 @@ dynamic = ["version"]
 [project.optional-dependencies]
 test = ["pytest>=7.0", "numpy"]
 docs = ["sphinx>=7.0"]
+cuda12 = [
+    "nvidia-cuda-runtime-cu12>=12.8",
+    "nvidia-cufft-cu12>=11.3",
+]
 
 [project.urls]
 Homepage = "https://github.com/shmilee/warp-finufft"
@@ -50,6 +60,7 @@ cmake.build-type = "Release"
 wheel.install-dir = "warp_finufft"
 build-dir = "build/{wheel_tag}"
 minimum-version = "1.0"
+wheel.license-files = ["LICENSE", "NOTICE"]
 sdist.inclusion-mode = "explicit"
 sdist.include = [
     "pyproject.toml",
@@ -57,6 +68,7 @@ sdist.include = [
     "README.md",
     "LICENSE",
     "NOTICE",
+    "RELEASING.md",
     ".gitmodules",
     "csrc/*.cpp",
     "csrc/*.cc",
@@ -85,11 +97,36 @@ sdist.include = [
 [tool.scikit-build.cmake.define]
 WARP_FINUFFT_USE_CUDA = "ON"
 WARP_FINUFFT_USE_CPU = "ON"
+WARP_FINUFFT_USE_OPENMP = "ON"
 WARP_FINUFFT_BUILD_TESTS = "OFF"
 
 [tool.setuptools_scm]
 version_file = "src/warp_finufft/_version.py"
 fallback_version = "0.0.0"
+
+[tool.cibuildwheel]
+build = "cp312-* cp313-* cp314-*"
+skip = "pp* *-musllinux_* *-manylinux_i686 *-win*"
+build-verbosity = 1
+test-command = "pytest {project}/tests"
+test-extras = "test"
+# Base configuration is CPU-only (DUCC0, no OpenMP).  The manylinux x86_64
+# override below turns CUDA on and builds the combined CPU + CUDA wheel.
+config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "OFF" }
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+repair-wheel-command = "auditwheel -v repair --exclude libcudart.so.12 --exclude libcufft.so.11 -w {dest_dir} {wheel}"
+environment = { PATH = "/opt/rh/gcc-toolset-13/root/usr/bin:/usr/local/cuda/bin:$PATH", CUDAHOSTCXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++", LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda/lib64" }
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
+
+[[tool.cibuildwheel.overrides]]
+select = "*-manylinux_x86_64"
+config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.CMAKE_CUDA_ARCHITECTURES" = "all", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "ON" }
+before-all = "yum install -y yum-utils gcc-toolset-13 && yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo && yum install -y cuda-toolkit-12-9"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -97,7 +134,7 @@ addopts = "-ra"
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

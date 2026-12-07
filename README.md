@@ -10,15 +10,13 @@ arrays and launches NVIDIA's cuFINUFFT on the CUDA backend.  The goal is that a
 JAX caller can port code by replacing the import and the array type, without
 rethinking the transform API.
 
-> **Status: Phase 6 (0.0.1.dev0).**
-> The build system, jax-finufft-compatible API, vendored FINUFFT 2.6.0
-> submodule, type-1/2/3 value path for 1D/2D/3D, single precision,
-> broadcasting, batching, zero-copy pointer dispatch, per-device/stream plan
-> caching, CUDA graph capture, explicit JVP/VJP, optional FINUFFT CPU,
-> packaging/CI, and reproducible benchmarks are implemented. Phase 6 adds
-> bounded caches, `clear_plan_cache()`, fork/capture guards, the 3D
-> non-shared-memory fallback, and lifecycle hardening; see
-> [`docs/TASKS.md`](docs/TASKS.md).
+> **Status: release preparation.**
+> The jax-finufft-compatible API, CUDA cuFINUFFT backend, optional FINUFFT CPU
+> backend, direct-DFT fallback, plan caching, CUDA graph capture, explicit
+> JVP/VJP, benchmarks, and PyPI release automation are implemented. The native
+> backend is split into `_warp_finufft_cuda` and `_warp_finufft_cpu` extension
+> modules so both can ship in the same wheel without blocking each other; see
+> [`docs/TASKS.md`](docs/TASKS.md) and [`RELEASING.md`](RELEASING.md).
 
 ## Why
 
@@ -37,12 +35,12 @@ The main differences from `jax-finufft` are consequences of the host framework:
 | execution | JAX primitive, JIT/vmap | host-orchestrated cuFINUFFT launch |
 | autodiff | `custom_jvp` + transpose rules | explicit `jvp*` / `vjp*`; source-coefficient VJPs (point VJPs not implemented) |
 | stream | XLA platform stream | Warp stream (`wp.get_stream()`) |
-| backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA (cuFINUFFT); optional FINUFFT CPU; direct DFT fallback |
+| backends | CPU (FINUFFT) + CUDA (cuFINUFFT) | CUDA (cuFINUFFT) + FINUFFT CPU in one wheel; direct DFT fallback |
 
-`warp_finufft` targets CUDA first.  The default wheel builds cuFINUFFT only.
-An optional FINUFFT CPU backend can be enabled at build time; when it is not
-built, the CPU path falls back to a direct DFT that has no external
-dependencies.
+`warp_finufft` targets CUDA first.  The default build produces two extension
+modules, `_warp_finufft_cuda` and `_warp_finufft_cpu`; a single wheel can
+contain both.  CUDA arrays use cuFINUFFT, CPU arrays use FINUFFT, and a
+direct-DFT fallback is used when the matching native module is unavailable.
 
 ## API
 
@@ -93,10 +91,14 @@ c = wf.nufft2(f, x, eps=1e-9)
 
 ```text
 warp-finufft-v0.0.1-dev.git/
-├── CMakeLists.txt          # nanobind extension + vendored FINUFFT
-├── pyproject.toml          # scikit-build-core project
+├── CMakeLists.txt          # nanobind extensions + vendored FINUFFT
+├── pyproject.toml          # scikit-build-core + cibuildwheel configuration
+├── RELEASING.md            # PyPI release checklist
 ├── csrc/
-│   ├── bindings.cpp        # nanobind module
+│   ├── bindings.h          # shared nanobind registration helpers
+│   ├── bindings.cpp        # CUDA/CPU registration implementations
+│   ├── module_cuda.cpp     # `_warp_finufft_cuda` entry point
+│   ├── module_cpu.cpp      # `_warp_finufft_cpu` entry point
 │   ├── plan.*              # CUDA Plan: type 1/2/3, ntrans
 │   ├── cpu_plan.*          # FINUFFT CPU Plan
 │   ├── cufinufft_wrapper.* # CUDA typed plan helpers
@@ -129,8 +131,10 @@ warp-finufft-v0.0.1-dev.git/
 │   ├── basic_cuda.py
 │   └── surface_nufft2.py
 ├── scripts/
-│   ├── build_cpu_wheel.sh
-│   └── build_cuda_wheel.sh
+│   ├── build_wheel.sh      # default combined CPU + CUDA wheel
+│   ├── build_cpu_wheel.sh  # CPU-only wheel
+│   ├── build_cuda_wheel.sh # CUDA-only wheel
+│   └── build_sdist.sh      # standard source distribution
 ├── docs/
 │   ├── README.md
 │   ├── DESIGN.md
@@ -156,43 +160,60 @@ warp-finufft-v0.0.1-dev.git/
 
 ## Install
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for the CUDA wheel, optional CPU
-FINUFFT wheel, and direct-DFT fallback.  The short version:
+Once a release is published, install the binary from PyPI:
 
 ```bash
-# CUDA (default)
+pip install warp-finufft
+```
+
+The Linux x86_64 wheels contain both the CUDA and CPU extension modules.
+The CUDA module needs a CUDA 12 runtime; install the optional `cuda12` extra
+to get the runtime from PyPI instead of a system CUDA installation:
+
+```bash
+pip install 'warp-finufft[cuda12]'
+```
+
+See [`docs/INSTALL.md`](docs/INSTALL.md) for the full wheel matrix and the
+direct-DFT fallback.  For a source build:
+
+```bash
+# Combined CPU + CUDA build (default)
 pip install -e '.[test]'
 
-# CPU with FINUFFT
+# CPU-only build with DUCC0
 pip install -e '.[test]' \
   -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+  -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON
 ```
 
 ## Build from source
 
 Prerequisites:
 
-- CUDA toolkit (12.x tested; default CUDA build)
-- FFTW3 development libraries (only for `WARP_FINUFFT_USE_CPU=ON`)
-- CMake ≥ 3.24
-- Python ≥ 3.10
-- a C++17 compiler
+- Python 3.12, 3.13, or 3.14
+- CMake ≥ 3.24 and a C++17 compiler
+- CUDA toolkit 12.x for the CUDA backend
+- FFTW3 development libraries **or** DUCC0 for the CPU backend
+  (`WARP_FINUFFT_USE_DUCC0=ON` avoids the GPL FFTW dependency)
 
 ```bash
 git clone --recursive <this-repo>
 cd warp-finufft-v0.0.1-dev.git
 
 # Editable install; scikit-build-core invokes CMake and nanobind.
+# The default builds both _warp_finufft_cuda and _warp_finufft_cpu.
 pip install -e '.[test]'
 ```
 
-CPU-only build with FINUFFT (adds FFTW3; see `docs/DESIGN.md`):
+CPU-only build:
 
 ```bash
 pip install -e '.[test]' \
   -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+  -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON
 ```
 
 If the submodule was not cloned recursively:
@@ -201,13 +222,16 @@ If the submodule was not cloned recursively:
 git submodule update --init --recursive
 ```
 
-Check that the extension and selected backend are reachable:
+Check that the extension modules and selected backends are reachable:
 
 ```python
 import warp_finufft as wf
 print(wf.__version__)
 print(wf.backend_info())
 ```
+
+`backend_info()` reports both module availability (`cuda_module`,
+`cpu_module`) and runtime availability (`cuda`, `cpu`).
 
 ## Benchmarks
 
@@ -224,6 +248,13 @@ python benchmarks/run_warp_cpu.py --suite all \
 python benchmarks/plot_results.py --exclude-providers numpy-cpu \
   --max-ratio 0
 ```
+
+## Release
+
+`.github/workflows/wheels.yml` builds the Python 3.12/3.13/3.14 wheel matrix
+and the source distribution, then publishes them to PyPI when a `v*` tag is
+pushed.  The release checklist, TestPyPI procedure, and trusted-publisher
+setup are in [`RELEASING.md`](RELEASING.md).
 
 ## Upstream versions
 

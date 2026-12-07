@@ -1,0 +1,165 @@
+name: Wheels
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish target. Use none for build-only validation."
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - testpypi
+          - pypi
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve_publish:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_publish: ${{ steps.resolve.outputs.should_publish }}
+      target: ${{ steps.resolve.outputs.target }}
+      repository_url: ${{ steps.resolve.outputs.repository_url }}
+    steps:
+      - id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PUBLISH_INPUT: ${{ github.event.inputs.publish }}
+        run: |
+          set -euo pipefail
+
+          should_publish=false
+          target=""
+          repository_url=""
+
+          is_prerelease_tag() {
+              case "$1" in
+                  *rc* | *alpha* | *beta* | *dev*) return 0 ;;
+                  *) return 1 ;;
+              esac
+          }
+
+          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ ^v ]]; then
+              should_publish=true
+              if is_prerelease_tag "$REF_NAME"; then
+                  target="testpypi"
+              else
+                  target="pypi"
+              fi
+          elif [ "$EVENT" = "workflow_dispatch" ] &&
+               [ "$PUBLISH_INPUT" != "none" ] &&
+               [ "$REF_TYPE" = "tag" ]; then
+              should_publish=true
+              target="$PUBLISH_INPUT"
+          fi
+
+          if [ "$target" = "testpypi" ]; then
+              repository_url="https://test.pypi.org/legacy/"
+          fi
+
+          echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "repository_url=$repository_url" >> "$GITHUB_OUTPUT"
+
+  build_wheels:
+    name: Build ${{ matrix.platform }} wheel (Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: cp312
+            platform: manylinux_x86_64
+          - os: ubuntu-24.04
+            python: cp313
+            platform: manylinux_x86_64
+          - os: ubuntu-24.04
+            python: cp314
+            platform: manylinux_x86_64
+          - os: ubuntu-24.04-arm
+            python: cp312
+            platform: manylinux_aarch64
+          - os: ubuntu-24.04-arm
+            python: cp313
+            platform: manylinux_aarch64
+          - os: ubuntu-24.04-arm
+            python: cp314
+            platform: manylinux_aarch64
+          - os: macos-14
+            python: cp312
+            platform: macosx_arm64
+          - os: macos-14
+            python: cp313
+            platform: macosx_arm64
+          - os: macos-14
+            python: cp314
+            platform: macosx_arm64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Build wheel
+        uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_BUILD: "${{ matrix.python }}-${{ matrix.platform }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.os }}-${{ matrix.python }}
+          path: ./wheelhouse/*.whl
+
+  build_sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Build sdist
+        run: uv build --sdist
+
+      - name: Check the sdist
+        run: uvx twine check dist/*.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [build_wheels, build_sdist, resolve_publish]
+    runs-on: ubuntu-24.04
+    if: needs.resolve_publish.outputs.should_publish == 'true'
+    environment: ${{ needs.resolve_publish.outputs.target }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist
+
+      - name: Publish to ${{ needs.resolve_publish.outputs.target }}
+        uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: ${{ needs.resolve_publish.outputs.repository_url }}

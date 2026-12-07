@@ -3,37 +3,94 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   cpu:
-    runs-on: ubuntu-24.04
+    name: CPU ${{ matrix.os }} Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Install FFTW3 and build tools
+      - name: Install build tools on Ubuntu
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfftw3-dev cmake ninja-build
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Install build tools on macOS
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
 
       - name: Install package with CPU FINUFFT
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[test]' \
             -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-            -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+            -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+            -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON \
+            -C cmake.define.WARP_FINUFFT_USE_OPENMP=OFF
 
       - name: Run tests
         run: python -m pytest -q tests
 
-      - name: Build CPU wheel
+  sdist:
+    name: sdist clean-room install
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
         run: |
-          python -m pip install build
-          python -m build --wheel \
-            --config-setting cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-            --config-setting cmake.define.WARP_FINUFFT_USE_CPU=ON
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Build and check sdist
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --sdist
+          twine check dist/*.tar.gz
+
+      - name: Install from sdist without git/submodules
+        run: |
+          set -euo pipefail
+          sdist="$(ls dist/warp_finufft-*.tar.gz)"
+          tmp="$(mktemp -d)"
+          tar -xzf "$sdist" -C "$tmp"
+          package="$(ls -d "$tmp"/warp_finufft-*)"
+          # Remove VCS metadata so this is a true clean-room source build.
+          rm -rf "$package/.git" "$package/vendor/finufft/.git"
+          python -m pip install --upgrade pip
+          python -m pip install "$package" \
+            -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
+            -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+            -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON \
+            -C cmake.define.WARP_FINUFFT_USE_OPENMP=OFF
+          python -c 'import warp_finufft as wf; info = wf.backend_info(); print(info); assert info["name"] == "warp_finufft"; assert info["cpu"] is True; assert info["cuda"] is False; assert info["cuda_module"] is False'

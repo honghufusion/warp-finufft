@@ -1,21 +1,59 @@
 # Installation and wheel variants
 
-`warp-finufft` builds a single Python extension, but the native backend is
-selected at CMake time.  The default is a CUDA wheel; the CPU FINUFFT backend
-and the zero-dependency direct-DFT fallback are separate choices.
+`warp-finufft` builds two optional Python extension modules:
 
-## Requirements
+* `_warp_finufft_cuda` -- CUDA / cuFINUFFT backend
+* `_warp_finufft_cpu`  -- FINUFFT CPU backend
 
-- Python >= 3.10
-- `warp-lang >= 1.17` (tested with 1.19)
+A single wheel can contain both modules.  CUDA arrays are dispatched to
+cuFINUFFT, CPU arrays are dispatched to FINUFFT, and the direct-DFT fallback
+in `warp_finufft._reference` is used when the matching native module cannot be
+loaded.
+
+## Published wheels
+
+The first release targets Python 3.12, 3.13, and 3.14:
+
+| Platform | Contents | Notes |
+|---|---|---|
+| Linux x86_64 `manylinux_2_28` | `_warp_finufft_cuda` + `_warp_finufft_cpu` | CUDA 12 runtime required for the CUDA module; CPU module uses DUCC0 |
+| Linux aarch64 `manylinux_2_28` | `_warp_finufft_cpu` | DUCC0 CPU backend |
+| macOS arm64 | `_warp_finufft_cpu` | DUCC0 CPU backend |
+| source distribution | full `vendor/finufft` | build any combination from source |
+
+Free-threaded Python, PyPy, musllinux, Windows, and CUDA 13 are not part of
+the first release.
+
+Install the default binary:
+
+```bash
+pip install warp-finufft
+```
+
+On Linux x86_64, the CUDA module needs CUDA 12 runtime libraries.  Either use
+a system CUDA 12 installation, or install the runtime from PyPI:
+
+```bash
+pip install 'warp-finufft[cuda12]'
+```
+
+The `cuda12` extra installs `nvidia-cuda-runtime-cu12` and
+`nvidia-cufft-cu12`.  `warp_finufft` preloads those libraries before importing
+the CUDA extension, so `LD_LIBRARY_PATH` is not required.
+
+## Requirements for source builds
+
+- Python 3.12, 3.13, or 3.14
+- `warp-lang >= 1.19`
 - CMake >= 3.24
 - nanobind >= 2.9
 - scikit-build-core >= 0.11
-- CUDA toolkit for the CUDA backend
-- FFTW3 development libraries for the optional CPU FINUFFT backend
+- setuptools-scm >= 8
+- CUDA toolkit 12.x for the CUDA backend
+- FFTW3 development libraries **or** DUCC0 for the CPU backend
 - a C++17 compiler
 
-## CUDA wheel (default)
+## Combined CPU + CUDA build (default)
 
 ```bash
 git submodule update --init --recursive
@@ -26,29 +64,35 @@ This sets:
 
 ```cmake
 WARP_FINUFFT_USE_CUDA=ON
-WARP_FINUFFT_USE_CPU=OFF
+WARP_FINUFFT_USE_CPU=ON
 ```
 
-`libcufinufft.a` is built from the vendored FINUFFT submodule and linked
-statically into `_warp_finufft`.  The wheel does not need a separate
-`libcufinufft.so`.
+The CUDA backend is built from the vendored FINUFFT submodule.  The CPU
+backend uses FFTW by default; set `WARP_FINUFFT_USE_DUCC0=ON` to use DUCC0
+instead and avoid the GPL FFTW dependency.
 
-Build a redistributable wheel:
+Build a redistributable combined wheel:
 
 ```bash
-./scripts/build_cuda_wheel.sh
+./scripts/build_wheel.sh
 ```
 
-The wheel is written to `dist/`.  CUDA 12.x is the tested line; CUDA 13 has
-not been validated yet.
-
-## CPU wheel with FINUFFT
+Build the standard source distribution:
 
 ```bash
-sudo apt-get install libfftw3-dev   # or provide FFTW3 another way
+./scripts/build_sdist.sh
+```
+
+For release wheels, `CMAKE_CUDA_ARCHITECTURES` should be set explicitly
+(`all` in the PyPI build) rather than left as `native`.
+
+## CPU-only build
+
+```bash
 pip install -e '.[test]' \
   -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
-  -C cmake.define.WARP_FINUFFT_USE_CPU=ON
+  -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
+  -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON
 ```
 
 Or:
@@ -57,19 +101,29 @@ Or:
 ./scripts/build_cpu_wheel.sh
 ```
 
-This adds `libfinufft` and links FFTW3 (`fftw3`, `fftw3f`, optional OpenMP
-variants).  FFTW3 is GPLv2+; review the distribution implications before
-shipping a wheel.  `FINUFFT_USE_DUCC0=ON` can replace FFTW3 at build time.
+The CPU wheel uses DUCC0, so it does not bundle or require FFTW.  OpenMP is
+disabled in published wheels; enable `WARP_FINUFFT_USE_OPENMP=ON` for a
+local multi-threaded CPU build if your platform provides an OpenMP runtime.
 
-Keep CPU and CUDA wheels separate so CUDA users are not forced to install
-FFTW.  Both variants expose the same Python API.
+## CUDA-only build
 
-## CPU without FINUFFT
+```bash
+pip install -e '.[test]' \
+  -C cmake.define.WARP_FINUFFT_USE_CUDA=ON \
+  -C cmake.define.WARP_FINUFFT_USE_CPU=OFF
+```
 
-If `WARP_FINUFFT_USE_CPU=OFF` (or the extension has no CPU backend), CPU
-arrays use the direct-DFT fallback in `warp_finufft._reference`.  It has no
-external native dependency and is exact, but is O(KQ).  The device-based
-dispatch is automatic:
+Or:
+
+```bash
+./scripts/build_cuda_wheel.sh
+```
+
+## Direct-DFT fallback
+
+If neither native module is available, CPU and CUDA arrays use the direct-DFT
+fallback.  It is exact but O(KQ), so it is intended for small problems and for
+machines without the matching native backend:
 
 ```python
 import warp as wp
@@ -77,11 +131,8 @@ import warp_finufft as wf
 
 x = wp.array(points, dtype=wp.float64, device="cpu")
 f = wp.array(coefficients, dtype=wp.vec2d, device="cpu")
-out = wf.nufft2(f, x)          # FINUFFT CPU if built, otherwise direct DFT
+out = wf.nufft2(f, x)  # FINUFFT CPU if available, otherwise direct DFT
 ```
-
-`wf.backend_info()` reports `{"cuda": bool, "cpu": bool, ...}` so an
-application can make the choice explicit.
 
 ## Runtime checks
 
@@ -90,11 +141,24 @@ import warp_finufft as wf
 print(wf.backend_info())
 ```
 
-On a CPU-only build, `cuda=False`; on a CUDA build without a CPU backend,
-`cpu=False`.  A missing backend is a fallback, not an import-time crash.
+Useful fields:
+
+* `cuda_module` -- `_warp_finufft_cuda` loaded successfully
+* `cpu_module`  -- `_warp_finufft_cpu` loaded successfully
+* `cuda` -- a CUDA device is currently visible
+* `cpu` -- the CPU FINUFFT backend is available
+* `cuda_error` / `cpu_error` -- module load or driver errors, when present
+
+A missing module is a fallback, not an import-time crash.  On a machine
+without CUDA runtime libraries, `cuda_module` is `False` while
+`cpu_module` can still be `True`.
 
 ## CI
 
-`.github/workflows/ci.yml` runs the CPU build/test path on Linux.  CUDA wheel
-builds are heavier and require a matching toolkit; use `scripts/build_cuda_wheel.sh`
-on a CUDA build host or a self-hosted GPU runner.
+* `.github/workflows/ci.yml` builds the CPU-only DUCC0 path on Linux and macOS
+  and performs a clean-room source-distribution install.
+* `.github/workflows/wheels.yml` builds the release wheel matrix with
+  `cibuildwheel` and publishes on `v*` tags.
+
+Full CUDA correctness should be verified on a GPU host before tagging a
+release; see `RELEASING.md`.
