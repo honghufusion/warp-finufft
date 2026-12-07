@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "nanobind>=2.9"]
+requires = ["scikit-build-core>=1.0", "nanobind>=2.9"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -41,11 +41,37 @@ cmake.version = ">=3.24"
 cmake.build-type = "Release"
 wheel.install-dir = "warp_finufft"
 build-dir = "build/{wheel_tag}"
-minimum-version = "0.11"
+minimum-version = "1.0"
+sdist.inclusion-mode = "explicit"
 sdist.include = [
-    "src/warp_finufft/_version.py",
+    "pyproject.toml",
     "CMakeLists.txt",
-    "csrc/**",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    ".gitmodules",
+    "csrc/*.cpp",
+    "csrc/*.cc",
+    "csrc/*.h",
+    "src/warp_finufft/*.py",
+    "src/warp_finufft/_version.py",
+    "tests/*.py",
+    "examples/*.py",
+    "examples/README.md",
+    "scripts/*.sh",
+    "docs/*.md",
+    "docs/ref/*.md",
+    ".github/workflows/*.yml",
+    # The vendored FINUFFT submodule is not tracked by the superproject, so the
+    # build-relevant subset has to be listed explicitly.  Hidden files, docs,
+    # examples, and test trees are intentionally omitted.
+    "vendor/finufft/CMakeLists.txt",
+    "vendor/finufft/LICENSE",
+    "vendor/finufft/NOTICE",
+    "vendor/finufft/README.md",
+    "vendor/finufft/cmake/**",
+    "vendor/finufft/include/**",
+    "vendor/finufft/src/**",
 ]
 
 [tool.scikit-build.cmake.define]
