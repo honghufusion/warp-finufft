@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -77,6 +78,18 @@ def test_required_native_modules_from_environment():
             continue
         key = f"{name}_module"
         assert info.get(key) is True, info
+
+
+def test_finufft_cmake_package_is_installed():
+    info = wf.backend_info()
+    if not info.get("native"):
+        pytest.skip("native extension modules are not installed")
+    package_dir = Path(wf.__file__).resolve().parent
+    if not any(package_dir.glob("_warp_finufft_*")):
+        pytest.skip("editable/source install does not contain the CMake install tree")
+    assert (package_dir / "include" / "finufft.h").exists()
+    assert (package_dir / "lib" / "cmake" / "finufft" / "finufftConfig.cmake").exists()
+    assert (package_dir / "share" / "licenses" / "finufft" / "LICENSE").exists()
 
 
 def test_nufft_argument_validation():

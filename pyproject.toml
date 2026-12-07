@@ -92,6 +92,7 @@ sdist.include = [
     "vendor/finufft/cmake/**",
     "vendor/finufft/include/**",
     "vendor/finufft/src/**",
+    "vendor/finufft/examples/**",
 ]
 
 [tool.scikit-build.cmake.define]

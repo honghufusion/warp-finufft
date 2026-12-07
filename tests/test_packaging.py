@@ -34,6 +34,7 @@ def test_pyproject_metadata_and_cmake_defaults():
     assert any(path.startswith("vendor/finufft/src/") for path in include)
     assert any(path.startswith("vendor/finufft/cmake/") for path in include)
     assert any(path.startswith("vendor/finufft/include/") for path in include)
+    assert any(path.startswith("vendor/finufft/examples/") for path in include)
 
     scm = data["tool"]["setuptools_scm"]
     assert scm["version_file"] == "src/warp_finufft/_version.py"

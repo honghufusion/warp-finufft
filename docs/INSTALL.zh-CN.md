@@ -135,6 +135,33 @@ f = wp.array(coefficients, dtype=wp.vec2d, device="cpu")
 out = wf.nufft2(f, x)  # 有 CPU FINUFFT 就用，否则 direct DFT
 ```
 
+## 安装的 FINUFFT 文件
+
+和 `jax-finufft` 一样，wheel 会把构建出的 FINUFFT CMake package 安装到 Python
+包内部：
+
+```text
+warp_finufft/
+├── _warp_finufft_cuda...so
+├── _warp_finufft_cpu...so
+├── include/
+├── lib/
+│   ├── libfinufft.a
+│   ├── libcufinufft.a          # CUDA wheel
+│   └── cmake/finufft/
+└── share/
+    ├── finufft/examples/
+    └── licenses/finufft/
+```
+
+Python API 本身不需要这些文件。它们用于下游 CMake 项目从已安装包中查找
+FINUFFT：
+
+```cmake
+set(FINUFFT_DIR "${Python_SitePackages}/warp_finufft/lib/cmake/finufft")
+find_package(finufft REQUIRED)
+```
+
 ## 运行时检查
 
 ```python

@@ -48,6 +48,15 @@ set(FINUFFT_BUILD_DEVEL OFF CACHE BOOL "" FORCE)
 set(FINUFFT_POSITION_INDEPENDENT_CODE ON CACHE BOOL "" FORCE)
 set(FINUFFT_STATIC_LINKING ON CACHE BOOL "" FORCE)
 
+# Ship the FINUFFT CMake package, headers, static libraries, examples, and
+# license inside the Python package, matching the jax-finufft installation
+# layout.  Downstream CMake projects can then use find_package(finufft) from
+# the installed wheel.
+set(FINUFFT_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
+set(CMAKE_INSTALL_LIBDIR "lib" CACHE PATH "" FORCE)
+set(CMAKE_INSTALL_INCLUDEDIR "include" CACHE PATH "" FORCE)
+set(CMAKE_INSTALL_DATAROOTDIR "share" CACHE PATH "" FORCE)
+
 # ---------------------------------------------------------------------------
 # CUDA
 # ---------------------------------------------------------------------------
