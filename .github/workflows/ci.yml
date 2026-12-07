@@ -2,21 +2,24 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
+# Least privilege: this workflow only needs to read the repository.
 permissions:
   contents: read
-  actions: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Only cancel superseded runs on PRs; keep a full run for every push to main.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   cpu:
     name: CPU Linux Python ${{ matrix.python-version }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -26,10 +29,13 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install build tools
         run: |
@@ -51,11 +57,13 @@ jobs:
   sdist:
     name: sdist clean-room install
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
@@ -81,10 +89,18 @@ jobs:
           package="$(ls -d "$tmp"/warp_finufft-*)"
           # Remove VCS metadata so this is a true clean-room source build.
           rm -rf "$package/.git" "$package/vendor/finufft/.git"
-          python -m pip install --upgrade pip
-          python -m pip install "$package" \
+
+          # Use a separate venv so the install does not share an environment
+          # with the build tools (build/twine).
+          python -m venv "$tmp/venv"
+          "$tmp/venv/bin/python" -m pip install --upgrade pip
+          "$tmp/venv/bin/python" -m pip install "$package" \
             -C cmake.define.WARP_FINUFFT_USE_CUDA=OFF \
             -C cmake.define.WARP_FINUFFT_USE_CPU=ON \
             -C cmake.define.WARP_FINUFFT_USE_DUCC0=ON \
             -C cmake.define.WARP_FINUFFT_USE_OPENMP=OFF
-          python -c 'import warp_finufft as wf; info = wf.backend_info(); print(info); assert info["name"] == "warp_finufft"; assert info["cpu"] is True; assert info["cuda"] is False; assert info["cuda_module"] is False'
+
+          # Leave the repository directory before verifying, so we import the
+          # installed package rather than the source tree.
+          cd "$tmp"
+          "$tmp/venv/bin/python" -c 'import warp_finufft as wf; info = wf.backend_info(); print(info, wf.__file__); assert "site-packages" in wf.__file__; assert info["name"] == "warp_finufft"; assert info["cpu"] is True; assert info["cuda"] is False; assert info["cuda_module"] is False'

@@ -3,7 +3,17 @@ name: Wheels
 on:
   push:
     tags:
-      - "*"
+      - "v*"
+  # Build-only validation (never publishes) when build-related files change.
+  # Adjust `paths` to match the project layout, or remove this block.
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "**/CMakeLists.txt"
+      - "cmake/**"
+      - "vendor/**"
+      - "pyproject.toml"
+      - ".github/workflows/wheels.yml"
   workflow_dispatch:
     inputs:
       publish:
@@ -16,22 +26,25 @@ on:
           - testpypi
           - pypi
       cuda_archs:
-        description: "Optional CMAKE_CUDA_ARCHITECTURES override, e.g. 120 or 90;120"
+        description: "Optional CUDA architectures override, e.g. 120 or 90;120"
         required: false
         default: ""
         type: string
 
+# Least privilege: only the publish job declares id-token: write.
 permissions:
   contents: read
-  actions: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Only cancel superseded PR runs; tag and manual publish runs are never
+  # cancelled, so a release can't be left half-uploaded.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   resolve_publish:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       should_publish: ${{ steps.resolve.outputs.should_publish }}
       target: ${{ steps.resolve.outputs.target }}
@@ -40,6 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - id: resolve
         env:
@@ -53,6 +67,7 @@ jobs:
           should_publish=false
           target=""
           repository_url=""
+          publish_input="${PUBLISH_INPUT:-none}"
 
           # Only publish when HEAD is exactly a tag.  This prevents
           # `<tag>.devN+g<sha>` versions from being uploaded when a workflow
@@ -83,15 +98,28 @@ jobs:
                   target="pypi"
               fi
           elif [ "$EVENT" = "workflow_dispatch" ] &&
-               [ "$PUBLISH_INPUT" != "none" ] &&
-               [ "$REF_TYPE" = "tag" ] &&
-               [ -n "$exact_tag" ]; then
+               [ "$publish_input" != "none" ]; then
+              # Manual publish request: fail loudly if the conditions are not met
+              # instead of silently building without publishing.
+              if [ "$REF_TYPE" != "tag" ] || [ -z "$exact_tag" ]; then
+                  echo "::error::Publishing requires running this workflow on a version tag (current ref: $REF_NAME)."
+                  exit 1
+              fi
+              if [ "$publish_input" = "pypi" ] && is_prerelease_tag "$exact_tag"; then
+                  echo "::error::Refusing to publish pre-release tag '$exact_tag' to production PyPI."
+                  exit 1
+              fi
+              if [ "$publish_input" = "testpypi" ] && ! is_prerelease_tag "$exact_tag"; then
+                  echo "::warning::Publishing stable tag '$exact_tag' to TestPyPI."
+              fi
               should_publish=true
-              target="$PUBLISH_INPUT"
+              target="$publish_input"
           fi
 
           if [ "$target" = "testpypi" ]; then
               repository_url="https://test.pypi.org/legacy/"
+          elif [ "$target" = "pypi" ]; then
+              repository_url="https://upload.pypi.org/legacy/"
           fi
 
           echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
@@ -101,6 +129,7 @@ jobs:
   build_wheels:
     name: Build ${{ matrix.platform }} wheel (Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -119,25 +148,90 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
+
+      # Don't set the value via CIBW_ENVIRONMENT: it replaces the whole
+      # [tool.cibuildwheel] environment from pyproject.toml (PATH, CUDA_HOME,
+      # etc.), and semicolons in the value would need escaping. Instead, export
+      # it as a runner environment variable and forward it into the container
+      # with CIBW_ENVIRONMENT_PASS_LINUX.
+      - name: Configure CUDA architectures override
+        env:
+          CUDA_ARCHS: ${{ github.event.inputs.cuda_archs }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CUDA_ARCHS:-}" ]; then
+              if ! [[ "$CUDA_ARCHS" =~ ^[0-9A-Za-z\;,.-]+$ ]]; then
+                  echo "::error::Invalid cuda_archs value: $CUDA_ARCHS"
+                  exit 1
+              fi
+              # CUDAARCHS is the environment variable CMake natively honors;
+              # CMAKE_CUDA_ARCHITECTURES keeps the original behavior in case
+              # the CMakeLists reads it.
+              echo "CUDAARCHS=$CUDA_ARCHS" >> "$GITHUB_ENV"
+              echo "CMAKE_CUDA_ARCHITECTURES=$CUDA_ARCHS" >> "$GITHUB_ENV"
+          fi
 
       - name: Build wheel
         uses: pypa/cibuildwheel@v4.3.5
         env:
           CIBW_BUILD: "${{ matrix.python }}-${{ matrix.platform }}"
-          CIBW_ENVIRONMENT: ${{ github.event.inputs.cuda_archs && format('CMAKE_CUDA_ARCHITECTURES={0}', github.event.inputs.cuda_archs) || '' }}
+          # Variables that are not set are ignored by cibuildwheel.
+          CIBW_ENVIRONMENT_PASS_LINUX: "CUDAARCHS CMAKE_CUDA_ARCHITECTURES"
 
       - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.os }}-${{ matrix.python }}
           path: ./wheelhouse/*.whl
+          if-no-files-found: error
+
+  # Install each wheel into a clean environment and check that it imports
+  # before publishing. If the CUDA wheel cannot be imported on a GPU-less
+  # runner, relax this check (or handle it via test-command in pyproject.toml).
+  test_wheels:
+    name: Smoke-test wheel (Python ${{ matrix.python }})
+    needs: build_wheels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.12"
+            cp: cp312
+          - python: "3.13"
+            cp: cp313
+          - python: "3.14"
+            cp: cp314
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-ubuntu-24.04-${{ matrix.cp }}
+          path: wheelhouse
+
+      - name: Install wheel and import
+        run: |
+          set -euo pipefail
+          wheels=("$GITHUB_WORKSPACE"/wheelhouse/*.whl)
+          cd "$RUNNER_TEMP"
+          python -m venv venv
+          venv/bin/python -m pip install --upgrade pip
+          venv/bin/python -m pip install "${wheels[@]}"
+          venv/bin/python -c 'import warp_finufft as wf; info = wf.backend_info(); print(info, wf.__file__); assert info["name"] == "warp_finufft"'
 
   build_sdist:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
@@ -152,11 +246,15 @@ jobs:
         with:
           name: sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
 
   publish:
-    needs: [build_wheels, build_sdist, resolve_publish]
+    needs: [build_wheels, test_wheels, build_sdist, resolve_publish]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     if: needs.resolve_publish.outputs.should_publish == 'true'
+    # Configure required reviewers for the pypi environment under
+    # Settings -> Environments, and restrict deployment tags to v*.
     environment: ${{ needs.resolve_publish.outputs.target }}
     permissions:
       id-token: write
