@@ -37,8 +37,8 @@
 | OFF | ON | CPU FINUFFT；无 CUDA 依赖 |
 | OFF | OFF | 无 native 后端；所有数组走 direct-DFT fallback |
 
-默认发布的 Linux x86_64 wheel 是 `ON/ON`。Linux aarch64 和 macOS arm64
-wheel 是 `OFF/ON`。
+首发 hosted wheel 矩阵只发布 Linux x86_64 的 `ON/ON` 合并 wheel。其他平台
+应按需要的后端组合从源码构建。
 
 ## 已知限制
 

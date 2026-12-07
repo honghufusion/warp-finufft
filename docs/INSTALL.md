@@ -12,17 +12,16 @@ loaded.
 
 ## Published wheels
 
-The first release targets Python 3.12, 3.13, and 3.14:
+The first release targets Python 3.12, 3.13, and 3.14 on Linux x86_64 only:
 
 | Platform | Contents | Notes |
 |---|---|---|
 | Linux x86_64 `manylinux_2_28` | `_warp_finufft_cuda` + `_warp_finufft_cpu` | CUDA 12 runtime required for the CUDA module; CPU module uses DUCC0 |
-| Linux aarch64 `manylinux_2_28` | `_warp_finufft_cpu` | DUCC0 CPU backend |
-| macOS arm64 | `_warp_finufft_cpu` | DUCC0 CPU backend |
-| source distribution | full `vendor/finufft` | build any combination from source |
+| source distribution | build-relevant `vendor/finufft` subset | build any supported combination from source |
 
-Free-threaded Python, PyPy, musllinux, Windows, and CUDA 13 are not part of
-the first release.
+macOS, Linux aarch64, Windows, PyPy, musllinux, free-threaded Python, and
+CUDA 13 are not part of the first hosted wheel matrix.  Source builds remain
+available for those platforms where the dependencies can be satisfied.
 
 Install the default binary:
 
@@ -153,12 +152,14 @@ A missing module is a fallback, not an import-time crash.  On a machine
 without CUDA runtime libraries, `cuda_module` is `False` while
 `cpu_module` can still be `True`.
 
-## CI
+## CI分工
 
-* `.github/workflows/ci.yml` builds the CPU-only DUCC0 path on Linux and macOS
-  and performs a clean-room source-distribution install.
-* `.github/workflows/wheels.yml` builds the release wheel matrix with
-  `cibuildwheel` and publishes on `v*` tags.
+* `.github/workflows/ci.yml` is the fast development check.  It builds the
+  CPU-only DUCC0 path on Linux for Python 3.12/3.13/3.14 and performs a
+  clean-room source-distribution install.  It does not build CUDA wheels.
+* `.github/workflows/wheels.yml` is the release/build workflow.  It builds the
+  Linux x86_64 combined CPU + CUDA wheel matrix with `cibuildwheel`, builds the
+  sdist, and publishes exact version tags to TestPyPI/PyPI.
 
 Full CUDA correctness should be verified on a GPU host before tagging a
 release; see `RELEASING.md`.

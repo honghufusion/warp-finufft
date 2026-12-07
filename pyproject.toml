@@ -105,8 +105,8 @@ version_file = "src/warp_finufft/_version.py"
 fallback_version = "0.0.0"
 
 [tool.cibuildwheel]
-build = "cp312-* cp313-* cp314-*"
-skip = "pp* *-musllinux_* *-manylinux_i686 *-win*"
+build = "cp312-manylinux_x86_64 cp313-manylinux_x86_64 cp314-manylinux_x86_64"
+skip = "pp* *-musllinux_* *-manylinux_i686 *-manylinux_aarch64 *-macosx_* *-win*"
 build-verbosity = 1
 test-command = "pytest {project}/tests"
 test-extras = "test"
@@ -115,18 +115,11 @@ test-extras = "test"
 config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "OFF" }
 
 [tool.cibuildwheel.linux]
-manylinux-x86_64-image = "manylinux_2_28"
-manylinux-aarch64-image = "manylinux_2_28"
+# x86_64 uses a CUDA 12.9 manylinux image so the workflow does not need to
+# install the CUDA toolkit inside the build container.
+manylinux-x86_64-image = "quay.io/manylinux_cuda/manylinux_2_28_x86_64_cuda12_9"
 repair-wheel-command = "auditwheel -v repair --exclude libcudart.so.12 --exclude libcufft.so.11 -w {dest_dir} {wheel}"
-environment = { PATH = "/opt/rh/gcc-toolset-13/root/usr/bin:/usr/local/cuda/bin:$PATH", CUDAHOSTCXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++", LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda/lib64" }
-
-[tool.cibuildwheel.macos]
-environment = { MACOSX_DEPLOYMENT_TARGET = "14.0" }
-
-[[tool.cibuildwheel.overrides]]
-select = "*-manylinux_x86_64"
-config-settings = { "cmake.define.FINUFFT_ARCH_FLAGS" = "", "cmake.define.CMAKE_CUDA_ARCHITECTURES" = "all", "cmake.define.WARP_FINUFFT_USE_OPENMP" = "OFF", "cmake.define.WARP_FINUFFT_USE_CPU" = "ON", "cmake.define.WARP_FINUFFT_USE_DUCC0" = "ON", "cmake.define.WARP_FINUFFT_USE_CUDA" = "ON" }
-before-all = "yum install -y yum-utils gcc-toolset-13 && yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo && yum install -y cuda-toolkit-12-9"
+environment = { PATH = "/usr/local/cuda/bin:$PATH", LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

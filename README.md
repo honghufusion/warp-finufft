@@ -251,10 +251,10 @@ python benchmarks/plot_results.py --exclude-providers numpy-cpu \
 
 ## Release
 
-`.github/workflows/wheels.yml` builds the Python 3.12/3.13/3.14 wheel matrix
-and the source distribution, then publishes them to PyPI when a `v*` tag is
-pushed.  The release checklist, TestPyPI procedure, and trusted-publisher
-setup are in [`RELEASING.md`](RELEASING.md).
+`.github/workflows/wheels.yml` builds the Python 3.12/3.13/3.14 Linux x86_64
+wheel matrix and the source distribution.  Version tags are published to
+TestPyPI or PyPI according to the tag name.  The release checklist, TestPyPI
+procedure, and trusted-publisher setup are in [`RELEASING.md`](RELEASING.md).
 
 ## Upstream versions
 

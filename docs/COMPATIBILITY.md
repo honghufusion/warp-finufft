@@ -37,8 +37,9 @@ The package can build two independent extension modules:
 | OFF | ON | CPU FINUFFT; no CUDA dependency |
 | OFF | OFF | no native backend; all arrays use direct-DFT fallback |
 
-The default published Linux x86_64 wheel is `ON/ON`.  The Linux aarch64 and
-macOS arm64 wheels are `OFF/ON`.
+The first hosted wheel matrix publishes only the Linux x86_64 `ON/ON`
+combined wheel.  Other platforms should be built from source with the desired
+backend combination.
 
 ## Known constraints
 

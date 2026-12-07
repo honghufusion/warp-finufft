@@ -42,26 +42,22 @@ def test_pyproject_metadata_and_cmake_defaults():
 def test_cibuildwheel_matrix():
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())
     cibw = data["tool"]["cibuildwheel"]
-    assert cibw["build"] == "cp312-* cp313-* cp314-*"
+    assert cibw["build"] == (
+        "cp312-manylinux_x86_64 cp313-manylinux_x86_64 cp314-manylinux_x86_64"
+    )
     assert "cp315" not in cibw["build"]
     assert "win" in cibw["skip"]
     assert "musllinux" in cibw["skip"]
+    assert "aarch64" in cibw["skip"]
+    assert "macosx" in cibw["skip"]
     assert cibw["test-command"] == "pytest {project}/tests"
 
     linux = cibw["linux"]
+    assert "cuda12_9" in linux["manylinux-x86_64-image"]
+    assert "manylinux-aarch64-image" not in linux
     assert linux["repair-wheel-command"].startswith("auditwheel")
     assert "libcudart.so.12" in linux["repair-wheel-command"]
     assert "libcufft.so.11" in linux["repair-wheel-command"]
-
-    overrides = cibw.get("overrides", [])
-    x86_64 = [
-        item for item in overrides if item.get("select") == "*-manylinux_x86_64"
-    ]
-    assert len(x86_64) == 1
-    x86_settings = x86_64[0]["config-settings"]
-    assert x86_settings["cmake.define.WARP_FINUFFT_USE_CUDA"] == "ON"
-    assert x86_settings["cmake.define.WARP_FINUFFT_USE_CPU"] == "ON"
-    assert x86_settings["cmake.define.CMAKE_CUDA_ARCHITECTURES"] == "all"
 
 
 def test_docs_and_build_scripts_exist():

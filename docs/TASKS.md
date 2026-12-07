@@ -405,25 +405,26 @@ Linux x86_64.
 - [x] Switch to `setuptools-scm` dynamic versions from `v*` tags
 - [x] Make the sdist self-contained by explicitly including the build-relevant
       subset of `vendor/finufft`
-- [x] Add `[tool.cibuildwheel]` configuration for cp312-cp314, manylinux
-      x86_64/aarch64, and macOS arm64
+- [x] Add `[tool.cibuildwheel]` configuration for cp312-cp314 on manylinux
+      x86_64
 - [x] Configure the Linux x86_64 combined wheel: CUDA 12.9,
-      `CMAKE_CUDA_ARCHITECTURES=all`, DUCC0 CPU backend, no OpenMP, and
-      `auditwheel` exclusions for `libcudart.so.12` / `libcufft.so.11`
-- [x] Add `.github/workflows/wheels.yml` with wheel matrix, sdist build,
-      TestPyPI/PyPI dispatch, and OIDC trusted publishing
-- [x] Update `.github/workflows/ci.yml` for CPU 3.12/3.13/3.14 and a
-      clean-room sdist install
+      `CMAKE_CUDA_ARCHITECTURES=75;80;86;89;90;100;120`, DUCC0 CPU backend, no
+      OpenMP, and `auditwheel` exclusions for `libcudart.so.12` /
+      `libcufft.so.11`
+- [x] Add `.github/workflows/wheels.yml` with the Linux x86_64 wheel matrix,
+      sdist build, TestPyPI/PyPI tag routing, and OIDC trusted publishing
+- [x] Update `.github/workflows/ci.yml` for fast CPU 3.12/3.13/3.14 checks and
+      a clean-room sdist install; CUDA wheel builds are owned by `wheels.yml`
 - [x] Add `RELEASING.md` and update install/compatibility documentation
 
 **Acceptance**
 
-- A tag builds nine wheels (3 Python × 3 platforms) and one sdist.
-- The Linux x86_64 wheel contains both extension modules; the aarch64 and
-  macOS wheels contain the CPU module only.
+- A tag builds three Linux x86_64 wheels (cp312/cp313/cp314) and one sdist.
+- Each published wheel contains both `_warp_finufft_cuda` and
+  `_warp_finufft_cpu`.
 - The sdist installs without `.git` or submodule checkout.
-- Publishing happens only from tags or explicit workflow dispatch and uses
-  OIDC, not a stored PyPI token.
+- Publishing happens only from version tags or explicit tag-ref workflow
+  dispatch and uses OIDC, not a stored PyPI token.
 
 **Validation record (local, 2026-12-07)**
 

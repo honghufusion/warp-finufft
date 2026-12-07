@@ -3,7 +3,7 @@ name: Wheels
 on:
   push:
     tags:
-      - "v*"
+      - "*"
   workflow_dispatch:
     inputs:
       publish:
@@ -32,6 +32,10 @@ jobs:
       target: ${{ steps.resolve.outputs.target }}
       repository_url: ${{ steps.resolve.outputs.repository_url }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - id: resolve
         env:
           EVENT: ${{ github.event_name }}
@@ -45,6 +49,15 @@ jobs:
           target=""
           repository_url=""
 
+          # Only publish when HEAD is exactly a tag.  This prevents
+          # `<tag>.devN+g<sha>` versions from being uploaded when a workflow
+          # runs on a branch that is ahead of the tag.
+          exact_tag="$(git describe --exact-match --tags || true)"
+
+          is_version_tag() {
+              [[ "$1" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]
+          }
+
           is_prerelease_tag() {
               case "$1" in
                   *rc* | *alpha* | *beta* | *dev*) return 0 ;;
@@ -52,16 +65,22 @@ jobs:
               esac
           }
 
-          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ ^v ]]; then
+          if [ -z "$exact_tag" ] || ! is_version_tag "$exact_tag"; then
+              exact_tag=""
+          fi
+
+          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ] &&
+               [ -n "$exact_tag" ]; then
               should_publish=true
-              if is_prerelease_tag "$REF_NAME"; then
+              if is_prerelease_tag "$exact_tag"; then
                   target="testpypi"
               else
                   target="pypi"
               fi
           elif [ "$EVENT" = "workflow_dispatch" ] &&
                [ "$PUBLISH_INPUT" != "none" ] &&
-               [ "$REF_TYPE" = "tag" ]; then
+               [ "$REF_TYPE" = "tag" ] &&
+               [ -n "$exact_tag" ]; then
               should_publish=true
               target="$PUBLISH_INPUT"
           fi
@@ -90,24 +109,6 @@ jobs:
           - os: ubuntu-24.04
             python: cp314
             platform: manylinux_x86_64
-          - os: ubuntu-24.04-arm
-            python: cp312
-            platform: manylinux_aarch64
-          - os: ubuntu-24.04-arm
-            python: cp313
-            platform: manylinux_aarch64
-          - os: ubuntu-24.04-arm
-            python: cp314
-            platform: manylinux_aarch64
-          - os: macos-14
-            python: cp312
-            platform: macosx_arm64
-          - os: macos-14
-            python: cp313
-            platform: macosx_arm64
-          - os: macos-14
-            python: cp314
-            platform: macosx_arm64
     steps:
       - uses: actions/checkout@v7
         with:

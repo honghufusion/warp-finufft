@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 
 import numpy as np
 import pytest
@@ -63,6 +64,19 @@ def test_native_extension_modules_are_independent():
         assert find_spec("warp_finufft._warp_finufft_cuda") is not None
     if info.get("cpu_module"):
         assert find_spec("warp_finufft._warp_finufft_cpu") is not None
+
+
+def test_required_native_modules_from_environment():
+    required = os.getenv("WARP_FINUFFT_REQUIRED_MODULES", "")
+    if not required:
+        pytest.skip("WARP_FINUFFT_REQUIRED_MODULES not set")
+    info = wf.backend_info()
+    for name in required.split(","):
+        name = name.strip()
+        if not name:
+            continue
+        key = f"{name}_module"
+        assert info.get(key) is True, info
 
 
 def test_nufft_argument_validation():

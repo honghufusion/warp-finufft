@@ -11,16 +11,15 @@ direct-DFT fallback。
 
 ## 已发布的 wheel
 
-首发支持 Python 3.12、3.13、3.14：
+首发只支持 Python 3.12、3.13、3.14 的 Linux x86_64：
 
 | 平台 | 内容 | 说明 |
 |---|---|---|
 | Linux x86_64 `manylinux_2_28` | `_warp_finufft_cuda` + `_warp_finufft_cpu` | CUDA 模块需要 CUDA 12 运行库；CPU 模块使用 DUCC0 |
-| Linux aarch64 `manylinux_2_28` | `_warp_finufft_cpu` | DUCC0 CPU 后端 |
-| macOS arm64 | `_warp_finufft_cpu` | DUCC0 CPU 后端 |
-| 源码分发 | 完整 `vendor/finufft` | 可从源码构建任意组合 |
+| 源码分发 | 构建所需 `vendor/finufft` 子集 | 可从源码构建受支持的组合 |
 
-首发不包含 free-threaded Python、PyPy、musllinux、Windows 和 CUDA 13。
+macOS、Linux aarch64、Windows、PyPy、musllinux、free-threaded Python 和
+CUDA 13 不在首发 hosted wheel 矩阵中；在依赖可满足的情况下仍可从源码构建。
 
 安装默认二进制：
 
@@ -148,11 +147,13 @@ print(wf.backend_info())
 缺失模块会走 fallback，而不是在 import 时崩溃。在没有 CUDA 运行库的机器上，
 `cuda_module` 为 `False`，但 `cpu_module` 仍然可以是 `True`。
 
-## CI
+## CI 分工
 
-* `.github/workflows/ci.yml` 在 Linux 和 macOS 上构建 CPU-only DUCC0 路径，
-  并做 clean-room sdist 安装。
-* `.github/workflows/wheels.yml` 用 `cibuildwheel` 构建发布 wheel 矩阵，并在
-  `v*` tag 时上传 PyPI。
+* `.github/workflows/ci.yml` 是快速开发检查：在 Linux 上构建 CPU-only DUCC0
+  路径，支持 Python 3.12/3.13/3.14，并做 clean-room sdist 安装。它不构建
+  CUDA wheel。
+* `.github/workflows/wheels.yml` 是发布/构建 workflow：用 `cibuildwheel` 构建
+  Linux x86_64 的 CPU + CUDA 合并 wheel 矩阵和 sdist，并在 exact version tag
+  时上传 TestPyPI/PyPI。
 
 打 tag 前应在 GPU 主机上完整验证 CUDA 正确性；见 `RELEASING.md`。
