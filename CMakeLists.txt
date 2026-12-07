@@ -1,8 +1,25 @@
 cmake_minimum_required(VERSION 3.24...3.30)
 
-project(warp_finufft VERSION 0.0.1 LANGUAGES CXX)
+# When built through scikit-build-core the project name/version come from the
+# Python package metadata.  Fall back to fixed values for standalone CMake
+# invocations (for example IDE opens or developer builds).
+if(NOT DEFINED SKBUILD_PROJECT_NAME)
+    set(SKBUILD_PROJECT_NAME warp_finufft)
+endif()
+if(NOT DEFINED SKBUILD_PROJECT_VERSION)
+    set(SKBUILD_PROJECT_VERSION 0.0.1)
+endif()
+
+project(${SKBUILD_PROJECT_NAME} VERSION ${SKBUILD_PROJECT_VERSION} LANGUAGES CXX)
+
+if(DEFINED SKBUILD_PROJECT_VERSION_FULL)
+    set(WARP_FINUFFT_PACKAGE_VERSION "${SKBUILD_PROJECT_VERSION_FULL}")
+else()
+    set(WARP_FINUFFT_PACKAGE_VERSION "${PROJECT_VERSION}")
+endif()
 
 message(STATUS "warp_finufft: CMake ${CMAKE_VERSION}")
+message(STATUS "warp_finufft: package version ${WARP_FINUFFT_PACKAGE_VERSION}")
 message(STATUS "warp_finufft: source ${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------------------------------------------------------------------------
@@ -66,7 +83,7 @@ find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
 find_package(nanobind CONFIG REQUIRED)
 
 set(_common_compile_definitions
-    WARP_FINUFFT_VERSION="${PROJECT_VERSION}"
+    WARP_FINUFFT_VERSION="${WARP_FINUFFT_PACKAGE_VERSION}"
     WARP_FINUFFT_FINUFFT_VERSION="2.6.0"
 )
 
