@@ -1,5 +1,12 @@
 # warp-finufft
 
+[![CI](https://github.com/shmilee/warp-finufft/actions/workflows/ci.yml/badge.svg)](https://github.com/shmilee/warp-finufft/actions/workflows/ci.yml)
+[![Wheels](https://github.com/shmilee/warp-finufft/actions/workflows/wheels.yml/badge.svg)](https://github.com/shmilee/warp-finufft/actions/workflows/wheels.yml)
+[![PyPI version](https://img.shields.io/pypi/v/warp-finufft)](https://pypi.org/project/warp-finufft/)
+[![Python versions](https://img.shields.io/pypi/pyversions/warp-finufft)](https://pypi.org/project/warp-finufft/)
+[![Downloads](https://img.shields.io/pypi/dm/warp-finufft)](https://pypistats.org/packages/warp-finufft)
+[![License](https://img.shields.io/github/license/shmilee/warp-finufft)](LICENSE)
+
 Warp bindings for the Flatiron Institute Nonuniform Fast Fourier Transform
 library ([FINUFFT](https://github.com/flatironinstitute/finufft)).
 
