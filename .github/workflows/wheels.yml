@@ -248,8 +248,93 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Install the sdist from source in a clean environment and verify that both
+  # the CPU and CUDA extension modules are built and importable.  The default
+  # source build enables CUDA (cuFINUFFT) and CPU (FINUFFT + system FFTW), so
+  # the job installs the CUDA toolkit and FFTW first.
+  #
+  # Only the module presence is checked: hosted runners have no GPU, so the
+  # runtime cuda flag (cudaGetDeviceCount > 0) is reported but not asserted.
+  # CUDA correctness on real hardware is verified manually before tagging.
+  test_sdist:
+    name: Test sdist (source build, CPU + CUDA)
+    needs: build_sdist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: dist
+
+      - name: Install CUDA toolkit, FFTW, and build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+              cuda-nvcc-12-9 \
+              cuda-cudart-dev-12-9 \
+              libcufft-dev-12-9 \
+              libcublas-dev-12-9 \
+              libfftw3-dev \
+              cmake ninja-build
+          # Component packages install under /usr/local/cuda-12.9; the
+          # conventional /usr/local/cuda symlink comes from the toolkit
+          # metapackage, so create it when it is missing.
+          sudo ln -sfn /usr/local/cuda-12.9 /usr/local/cuda
+          echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
+          nvcc --version
+
+      - name: Build and install the sdist
+        env:
+          # Hosted runners have no GPU, so CMake cannot detect a "native"
+          # architecture.  The test only loads the module (no kernels run),
+          # so one architecture keeps the source build fast.
+          CMAKE_CUDA_ARCHITECTURES: "120"
+          CUDAToolkit_ROOT: /usr/local/cuda
+          LD_LIBRARY_PATH: "/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib"
+        run: |
+          set -euo pipefail
+          python -m venv venv
+          venv/bin/python -m pip install --upgrade pip
+          venv/bin/python -m pip install dist/*.tar.gz
+          venv/bin/python -m pip show warp-finufft
+          venv/bin/python - <<'PY'
+          import pathlib
+
+          import warp_finufft as wf
+
+          info = wf.backend_info()
+          print(info)
+
+          # Both native modules must be present and initialized.  The CUDA
+          # module reports the cuFINUFFT version after a successful load.
+          assert info["cpu"] is True, info
+          assert info["cpu_module"] is True, info
+          assert info["cuda_module"] is True, info
+          assert info["cufinufft_version"], info
+          print(
+              "CUDA device count:",
+              info.get("cuda_device_count"),
+              "(hosted runners have no GPU)",
+          )
+
+          package_dir = pathlib.Path(wf.__file__).resolve().parent
+          assert (package_dir / "include" / "finufft.h").exists(), package_dir
+          assert (
+              package_dir / "lib" / "cmake" / "finufft" / "finufftConfig.cmake"
+          ).exists(), package_dir
+          PY
+
   publish:
-    needs: [build_wheels, test_wheels, build_sdist, resolve_publish]
+    needs: [build_wheels, test_wheels, build_sdist, test_sdist, resolve_publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: needs.resolve_publish.outputs.should_publish == 'true'
