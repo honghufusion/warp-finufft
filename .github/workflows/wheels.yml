@@ -306,6 +306,7 @@ jobs:
           # metapackage, so create it when it is missing.
           sudo ln -sfn /usr/local/cuda-12.9 /usr/local/cuda
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/local/cuda/bin:$PATH"
           nvcc --version
 
       - name: Build and install the sdist
