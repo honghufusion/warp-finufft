@@ -185,14 +185,15 @@ jobs:
           path: ./wheelhouse/*.whl
           if-no-files-found: error
 
-  # Install each wheel into a clean environment and check that it imports
-  # before publishing. If the CUDA wheel cannot be imported on a GPU-less
-  # runner, relax this check (or handle it via test-command in pyproject.toml).
+  # Install each wheel into a clean environment and check that both native
+  # modules load before publishing.  The cuda12 extra provides
+  # libcudart/libcufft on the GPU-less runner; cuda itself requires a device
+  # and is therefore reported but not asserted.
   test_wheels:
     name: Smoke-test wheel (Python ${{ matrix.python }})
     needs: build_wheels
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -220,8 +221,23 @@ jobs:
           cd "$RUNNER_TEMP"
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/python -m pip install "${wheels[@]}"
-          venv/bin/python -c 'import warp_finufft as wf; info = wf.backend_info(); print(info, wf.__file__); assert info["name"] == "warp_finufft"'
+          venv/bin/python -m pip install "${wheels[@]}[cuda12]"
+          venv/bin/python - <<'PY'
+          import warp_finufft as wf
+
+          info = wf.backend_info()
+          print(info, wf.__file__)
+          assert info["name"] == "warp_finufft"
+          assert info["cpu"] is True, info
+          assert info["cpu_module"] is True, info
+          assert info["cuda_module"] is True, info
+          assert info["cufinufft_version"], info
+          print(
+              "CUDA device count:",
+              info.get("cuda_device_count"),
+              "(hosted runners have no GPU)",
+          )
+          PY
 
   build_sdist:
     runs-on: ubuntu-24.04
