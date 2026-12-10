@@ -29,6 +29,29 @@ from . import _reference, shapes
 from .options import Opts
 
 
+def _package_library_dirs(module_name: str) -> list[Path]:
+    """Return the directories that may contain a package's shared libraries.
+
+    The ``nvidia-*-cu12`` wheels ship implicit namespace packages: there is
+    no ``__init__.py``, so ``find_spec(...).origin`` is ``None`` and the
+    package directory has to come from ``submodule_search_locations``.
+    """
+    try:
+        spec = find_spec(module_name)
+    except (ImportError, ValueError):
+        return []
+    if spec is None:
+        return []
+    roots: list[Path] = []
+    if spec.origin:
+        roots.append(Path(spec.origin).resolve().parent)
+    for location in spec.submodule_search_locations or ():
+        root = Path(location).resolve()
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+
 def _preload_cuda_runtime() -> None:
     """Load CUDA runtime libraries from ``nvidia`` pip packages if present.
 
@@ -45,23 +68,19 @@ def _preload_cuda_runtime() -> None:
         ("nvidia.cufft", ("libcufft.so.11",)),
     )
     for module_name, libraries in candidates:
-        try:
-            spec = find_spec(module_name)
-        except (ImportError, ValueError):
-            spec = None
-        if spec is None or spec.origin is None:
-            continue
-        root = Path(spec.origin).resolve().parent
-        for library in libraries:
-            library_path = root / "lib" / library
-            if not library_path.exists():
-                continue
-            try:
-                ctypes.CDLL(str(library_path), mode=ctypes.RTLD_GLOBAL)
-            except OSError:
-                # The system may already provide the library, or the driver may
-                # be missing.  Let the normal import below report the error.
-                pass
+        for root in _package_library_dirs(module_name):
+            for library in libraries:
+                for library_dir in ("lib", "lib64"):
+                    library_path = root / library_dir / library
+                    if not library_path.exists():
+                        continue
+                    try:
+                        ctypes.CDLL(str(library_path), mode=ctypes.RTLD_GLOBAL)
+                    except OSError:
+                        # The system may already provide the library, or the
+                        # driver may be missing.  Let the normal import below
+                        # report the error.
+                        pass
 
 
 _cuda_native = None

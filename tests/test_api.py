@@ -92,6 +92,22 @@ def test_finufft_cmake_package_is_installed():
     assert (package_dir / "share" / "licenses" / "finufft" / "LICENSE").exists()
 
 
+def test_cuda_runtime_discovery_in_namespace_packages(tmp_path, monkeypatch):
+    """nvidia-*-cu12 wheels are implicit namespace packages (no __init__.py)."""
+    backend = pytest.importorskip("warp_finufft._backend")
+    helper = getattr(backend, "_package_library_dirs", None)
+    if helper is None:
+        pytest.skip("installed warp_finufft predates the namespace-package fix")
+
+    libdir = tmp_path / "fakenv" / "cuda_runtime" / "lib"
+    libdir.mkdir(parents=True)
+    (libdir / "libcudart.so.12").write_bytes(b"")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    roots = helper("fakenv.cuda_runtime")
+    assert libdir in [root / "lib" for root in roots], roots
+
+
 def test_nufft_argument_validation():
     with pytest.raises(ValueError):
         wf.nufft2(np.zeros((2, 2), dtype=complex), *[np.zeros(2)] * 4)
