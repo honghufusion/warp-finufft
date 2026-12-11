@@ -75,9 +75,13 @@ void CpuPlan::make_impl(const std::vector<int64_t>& n_modes, int type, int dim,
   opts.nthreads = nthreads;
   opts.fftw = fftw;
   opts.spread_sort = spread_sort;
-  opts.spread_kerevalmeth = spread_kerevalmeth;
-  opts.spread_kerpad = spread_kerpad;
-  opts.spread_thread = spread_thread;
+  // spread_kerevalmeth, spread_kerpad, and spread_thread are deprecated
+  // no-ops in FINUFFT 2.6: Horner evaluation, internal padding, and
+  // whole-batch spreading are unconditional.  The parameters and the Python
+  // Opts fields stay for jax-finufft compatibility but are not forwarded.
+  (void)spread_kerevalmeth;
+  (void)spread_kerpad;
+  (void)spread_thread;
   opts.maxbatchsize = maxbatchsize;
   opts.debug = debug;
 
