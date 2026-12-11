@@ -5,7 +5,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/warp-finufft)](https://pypi.org/project/warp-finufft/)
 [![Python versions](https://img.shields.io/pypi/pyversions/warp-finufft)](https://pypi.org/project/warp-finufft/)
 [![Downloads](https://img.shields.io/pypi/dm/warp-finufft)](https://pypistats.org/packages/warp-finufft)
-[![License](https://img.shields.io/github/license/honghufusion/warp-finufft)](LICENSE)
+[![License](https://img.shields.io/github/license/honghufusion/warp-finufft)](https://github.com/honghufusion/warp-finufft/blob/main/LICENSE)
 
 Warp bindings for the Flatiron Institute Nonuniform Fast Fourier Transform
 library ([FINUFFT](https://github.com/flatironinstitute/finufft)).
@@ -24,7 +24,7 @@ rethinking the transform API.
 > available on PyPI. Point-coordinate VJPs are not implemented yet. The native
 > backend is split into `_warp_finufft_cuda` and `_warp_finufft_cpu` extension
 > modules so both can ship in the same wheel without blocking each other; see
-> [`docs/TASKS.md`](docs/TASKS.md) for the roadmap.
+> [`docs/TASKS.md`](https://github.com/honghufusion/warp-finufft/blob/main/docs/TASKS.md) for the roadmap.
 
 ## Install
 
@@ -45,7 +45,7 @@ Blackwell additionally needs a CUDA 12.8+ runtime):
 pip install 'warp-finufft[cuda12]'
 ```
 
-See [`docs/INSTALL.md`](docs/INSTALL.md) for the full wheel matrix and the
+See [`docs/INSTALL.md`](https://github.com/honghufusion/warp-finufft/blob/main/docs/INSTALL.md) for the full wheel matrix and the
 direct-DFT fallback.  To build from source instead, see
 [Build from source](#build-from-source).
 
@@ -92,7 +92,7 @@ c = wf.nufft2(f, x, eps=1e-9)
 
 `Opts` mirrors the `jax-finufft` option set (`modeord`, `upsampfac`,
 `gpu_method`, `gpu_sort`, …), with CUDA options mapped to the
-`cufinufft_opts` fields.  See [`src/warp_finufft/options.py`](src/warp_finufft/options.py).
+`cufinufft_opts` fields.  See [`src/warp_finufft/options.py`](https://github.com/honghufusion/warp-finufft/blob/main/src/warp_finufft/options.py).
 
 ## Why
 
@@ -120,8 +120,8 @@ direct-DFT fallback is used when the matching native module is unavailable.
 
 ## Benchmarks
 
-The benchmark report is [`benchmarks/REPORT.md`](benchmarks/REPORT.md)
-([中文](benchmarks/REPORT.zh-CN.md)). It contains the harness commands and the
+The benchmark report is [`benchmarks/REPORT.md`](https://github.com/honghufusion/warp-finufft/blob/main/benchmarks/REPORT.md)
+([中文](https://github.com/honghufusion/warp-finufft/blob/main/benchmarks/REPORT.zh-CN.md)). It contains the harness commands and the
 benchmark study, including a per-stage pipeline flowchart (§4.6) that breaks down
 each provider's wall time and shows why warp-finufft is fastest.
 
@@ -134,7 +134,7 @@ python benchmarks/plot_results.py --exclude-providers numpy-cpu \
   --max-ratio 0
 ```
 
-<img src="benchmarks/figures/flow_cmp_t2_2d_65k.png"
+<img src="https://raw.githubusercontent.com/honghufusion/warp-finufft/main/benchmarks/figures/flow_cmp_t2_2d_65k.png"
      alt="flow_cmp_t2_2d_65k"
      width="550">
 
@@ -259,7 +259,7 @@ warp-finufft.git/
 `.github/workflows/wheels.yml` builds the Python 3.12/3.13/3.14 Linux x86_64
 wheel matrix and the source distribution.  Version tags are published to
 TestPyPI or PyPI according to the tag name.  The release checklist, TestPyPI
-procedure, and trusted-publisher setup are in [`RELEASING.md`](RELEASING.md).
+procedure, and trusted-publisher setup are in [`RELEASING.md`](https://github.com/honghufusion/warp-finufft/blob/main/RELEASING.md).
 
 ## Upstream versions
 
@@ -271,4 +271,4 @@ procedure, and trusted-publisher setup are in [`RELEASING.md`](RELEASING.md).
 ## License
 
 Apache-2.0.  The binding is derived in part from `jax-finufft` (Apache-2.0) and
-links against FINUFFT (Apache-2.0).  See [`NOTICE`](NOTICE) for attribution.
+links against FINUFFT (Apache-2.0).  See [`NOTICE`](https://github.com/honghufusion/warp-finufft/blob/main/NOTICE) for attribution.
