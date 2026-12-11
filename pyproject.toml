@@ -44,7 +44,7 @@ cuda12 = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/shmilee/warp-finufft"
+Homepage = "https://github.com/honghufusion/warp-finufft"
 Upstream-jax-finufft = "https://github.com/flatironinstitute/jax-finufft"
 Upstream-finufft = "https://github.com/flatironinstitute/finufft"
 

@@ -53,12 +53,12 @@ or from the `cuda12` extra.
 
 1. Create or claim the `warp-finufft` project on PyPI.
 2. Add a trusted publisher for production releases:
-   * Owner: `shmilee`
+   * Owner: `honghufusion`
    * Repository: `warp-finufft`
    * Workflow filename: `wheels.yml`
    * Environment: `pypi`
 3. Add a trusted publisher for TestPyPI:
-   * Owner: `shmilee`
+   * Owner: `honghufusion`
    * Repository: `warp-finufft`
    * Workflow filename: `wheels.yml`
    * Environment: `testpypi`
